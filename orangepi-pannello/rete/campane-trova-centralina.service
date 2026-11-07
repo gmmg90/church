@@ -1,0 +1,8 @@
+[Unit]
+Description=Ritrova la centralina campane se ha cambiato indirizzo
+After=network-online.target nginx.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/campane-trova-centralina.sh
+Nice=10

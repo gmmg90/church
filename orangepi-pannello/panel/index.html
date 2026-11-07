@@ -159,12 +159,12 @@ main{flex:1;min-height:0;padding:14px 18px 16px;display:flex;gap:14px;overflow:h
     <header>
       <h1 id="title">Controllo campane</h1>
       <div class="chips">
-        <span><i class="dot" id="dEsp"></i><span id="tEsp">ESP32…</span></span>
+        <span><i class="dot" id="dEsp"></i><span id="tEsp">Centralina…</span></span>
         <span><i class="dot ok"></i><span id="tAcc">Locale</span></span>
         <span id="tTemp"></span>
       </div>
     </header>
-    <div class="banner" id="banner">ESP32 non raggiungibile. Riprovo di continuo; i comandi sono sospesi.</div>
+    <div class="banner" id="banner">Centralina non raggiungibile. Riprovo di continuo; i comandi sono sospesi.</div>
 
     <main>
       <!-- HOME -->
@@ -374,7 +374,7 @@ function renderStatus(){
   var st = S.status, down = S.failCount >= 2;
   $('banner').className = 'banner' + (down ? ' on' : '');
   $('dEsp').className = 'dot ' + (down ? 'bad' : (st ? 'ok' : ''));
-  $('tEsp').textContent = down ? 'ESP32 offline' : (st ? 'ESP32 online' : 'ESP32…');
+  $('tEsp').textContent = down ? 'Centralina scollegata' : (st ? 'Centralina collegata' : 'Centralina…');
   $('tAcc').textContent = (location.hostname==='localhost'||location.hostname==='127.0.0.1') ? 'Locale' : 'Remoto';
   if(!st) return;
   $('tTemp').textContent = (st.esp32Temperature ? Math.round(st.esp32Temperature) + ' °C' : '');
@@ -396,9 +396,9 @@ function renderSystem(){
   var st = S.status; if(!st){ $('sysList').innerHTML=''; return; }
   function row(k, v, cls){ return '<div><span>'+k+'</span><span><i class="dot '+(cls||'')+'"></i>'+v+'</span></div>'; }
   var rows = [];
-  rows.push(row('Controller ESP32', 'Connesso', 'ok'));
+  rows.push(row('Centralina campane', 'Collegata', 'ok'));
   rows.push(row('Rete Wi-Fi', st.wifiConnected ? ('Connesso' + (st.rssi? ' · '+st.rssi+' dBm':'')) : (st.apMode?'Modalità AP':'Non connesso'), st.wifiConnected?'ok':'bad'));
-  rows.push(row('Indirizzo ESP32', st.ipAddress || '—', ''));
+  rows.push(row('Indirizzo centralina', st.ipAddress || '—', ''));
   rows.push(row('Orologio RTC', st.rtcConnected ? 'OK' : 'Non rilevato', st.rtcConnected?'ok':'warn'));
   rows.push(row('Sincronizzazione NTP', st.ntpSynced ? 'Aggiornata' : 'Non sincronizzata', st.ntpSynced?'ok':'warn'));
   rows.push(row('Temperatura', st.esp32Temperature ? Math.round(st.esp32Temperature)+' °C' : '—', st.thermalProtection?'bad':(st.temperatureWarning?'warn':'ok')));
