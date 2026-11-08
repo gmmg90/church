@@ -11,9 +11,10 @@ LOG=/root/centralina.log
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 risponde() { curl -s -m 6 "http://$1/api/status" 2>/dev/null | grep -q bellsEnabled; }
 
-risponde "$ESP_HOST" && exit 0
-sleep 5
-risponde "$ESP_HOST" && exit 0            # il Wi-Fi della centralina a volte perde pacchetti
+for tentativo in 1 2 3 4; do               # il Wi-Fi della centralina perde molti pacchetti
+    risponde "$ESP_HOST" && exit 0
+    sleep 5
+done
 [ -n "$ESP_MAC" ] || { log "centralina non risponde su $ESP_HOST (ESP_MAC non impostato)"; exit 0; }
 
 RETE=$(ip -4 -o addr show wlan0 | awk '{print $4}' | cut -d/ -f1 | cut -d. -f1-3)
@@ -48,7 +49,8 @@ if ! risponde "$NUOVO"; then
     risponde "$NUOVO" || log "trovata su $NUOVO ma non risponde ancora: aggiorno lo stesso"
 fi
 sed -i "s/^ESP_HOST=.*/ESP_HOST=\"$NUOVO\"/" "$CONF"
-sed -i "s#http://$ESP_HOST\([;/ ]\)#http://$NUOVO\1#g" "$NGINX"
+VECCHIO=$(echo "$ESP_HOST" | sed 's/\./\\./g')
+sed -i "s/$VECCHIO:80/$NUOVO:80/g; s#http://$VECCHIO\([;/ ]\)#http://$NUOVO\1#g" "$NGINX"
 if nginx -t >/dev/null 2>&1; then
     systemctl reload nginx
     log "centralina spostata: $ESP_HOST -> $NUOVO (configurazione aggiornata)"

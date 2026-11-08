@@ -11,7 +11,7 @@
 #   python campane-lcd.py --gallery cartella      -> tutte le schermate, in entrambi i temi
 import json, math, os, sys, time, urllib.request
 from datetime import datetime, timedelta
-from PIL import Image, ImageDraw, ImageFont, ImageMath
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONTS = os.environ.get("LCD_FONTS", os.path.join(HERE, "fonts"))
@@ -80,6 +80,38 @@ def fit(d, s, f, maxw):
     while textw(f, s) > maxw and len(s) > 4:
         s = s[:-2] + "…"
     return s
+
+
+def mmss(sec):
+    sec = int(round(sec))
+    return "%d s" % sec if sec < 60 else "%d min %02d s" % (sec // 60, sec % 60)
+
+
+def wrap(text, f, maxw):
+    """Divide il testo in righe che stanno in maxw pixel."""
+    lines, cur = [], ""
+    for w in text.split():
+        t = (cur + " " + w).strip()
+        if textw(f, t) <= maxw or not cur:
+            cur = t
+        else:
+            lines.append(cur); cur = w
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+_versetti = None
+
+
+def versetti():
+    global _versetti
+    if _versetti is None:
+        try:
+            _versetti = json.load(open(os.path.join(HERE, "versetti.json"), encoding="utf-8"))["verses"]
+        except Exception:
+            _versetti = [{"text": "Questo è il giorno che l’Eterno ha fatto; festeggiamo e rallegriamoci in esso.", "ref": "Salmo 118:24"}]
+    return _versetti
 
 
 def pad2(n):
@@ -265,11 +297,13 @@ class Data:
         self.status, self.weekly, self.events, self.melodies = None, [], [], []
         self.fail, self.t_status, self.t_sched, self.last_ok = 0, 0, 0, None
         self.play_started = None
+        self.started_hint = None   # ora di avvio, se l'abbiamo avviata noi dal pannello
+        self.real_cache = {}
 
     def refresh(self):
         now = time.time()
         playing = bool((self.status or {}).get("isPlaying"))
-        if now - self.t_status > (3 if playing else 15):
+        if now - self.t_status > (2 if playing else 4):
             self.t_status = now
             try:
                 self.status = api("/api/status"); self.fail = 0; self.last_ok = datetime.now()
@@ -285,8 +319,25 @@ class Data:
                     setattr(self, attr, d.get(key, []) if isinstance(d, dict) else d)
                 except Exception:
                     pass
+        # durata reale: servono le note di ogni melodia (al massimo 2 richieste per giro)
+        todo = [m for m in (self.melodies or []) if isinstance(m, dict) and "realMs" not in m]
+        for m in todo[:2]:
+            k = (m.get("index"), m.get("noteCount"), m.get("duration"))
+            if k in self.real_cache:
+                m["realMs"] = self.real_cache[k]; continue
+            try:
+                det = api("/api/melody?index=%d" % m.get("index", 0), timeout=10)
+                self.real_cache[k] = m["realMs"] = real_ms(det.get("notes") or [])
+            except Exception:
+                break
+        for m in self.melodies or []:
+            k = (m.get("index"), m.get("noteCount"), m.get("duration"))
+            if isinstance(m, dict) and "realMs" not in m and k in self.real_cache:
+                m["realMs"] = self.real_cache[k]
         if self.playing and self.play_started is None:
-            self.play_started = time.time()
+            # visto adesso: e' partita in media mezzo intervallo di controllo fa
+            self.play_started = self.started_hint or (time.time() - 1.0)
+            self.started_hint = None
         elif not self.playing:
             self.play_started = None
 
@@ -297,6 +348,22 @@ class Data:
     @property
     def playing(self):
         return self.online and bool(self.status.get("isPlaying"))
+
+
+def real_ms(notes):
+    """Durata reale come la esegue il firmware (BellController::update): ogni colpo parte
+    'delay' ms dopo l'inizio del precedente, ma non prima che il precedente sia finito (+5 ms)."""
+    t, prev = 0, None
+    for n in notes:
+        dl, du = int(n.get("delay", 0)), int(n.get("duration", 0))
+        t += dl if prev is None else max(dl, prev + 5)
+        prev = du
+    return t + (prev or 0) + 5 if notes else 0
+
+
+def dur_s(m):
+    """Secondi reali della melodia (se noti), altrimenti la somma dei colpi data dalla centralina."""
+    return (m.get("realMs") or m.get("duration", 0)) / 1000.0
 
 
 def mel(data, idx):
@@ -370,6 +437,7 @@ class State:
         self.sched = "w"       # orari: "w" settimanali, "e" speciali
         self.last_touch = time.time()
         self.standby = False
+        self.verse = None      # versetto mostrato nella schermata nascosta
 
 
 class Painter:
@@ -409,6 +477,15 @@ class Painter:
         x -= textw(fc, esp[1])
         d.text((x, 15), esp[1], font=fc, fill=T["text"])
         img.paste(self.dot(esp[0]), (x - 18, 21))
+        # indirizzo dell'Orange Pi (per aprire il pannello dalla rete locale)
+        ip = self.ip()
+        if ip and ip != "—":
+            x -= 18 + 22
+            fi = F("Barlow-Bold", 16)
+            x -= textw(fi, ip)
+            d.text((x, 15), ip, font=fi, fill=T["accent"])
+            x -= textw(fc, "IP ") + 2
+            d.text((x, 15), "IP", font=fc, fill=T["muted"])
 
     def button(self, d, box, label, primary=False, size=19, danger=False):
         if danger:
@@ -440,7 +517,7 @@ class Painter:
         fs = F("Barlow-SemiBold", 17)
         for idx, x, y, col in ((0, 522, 154, T["fun_sub"]), (1, 520, 342, T["mes_sub"])):
             m = mel(data, idx)
-            sub = ("%d colpi · %d s" % (m.get("noteCount", 0), round(m.get("duration", 0) / 1000.0))) if m else "melodia %d" % idx
+            sub = ("%d colpi · %s" % (m.get("noteCount", 0), mmss(dur_s(m)))) if m else "melodia %d" % idx
             d.text((x, y), sub, font=fs, fill=col)
         img.paste(self.sw[bool(s.get("bellsEnabled"))], (110, 400))
         st.hits += [((414, 66, 782, 221), ("play", 0, "FUNERALE")),
@@ -453,7 +530,7 @@ class Painter:
         s = data.status or {}
         name = nice(s.get("playingName") or "Melodia")
         m = mel_by_name(data, s.get("playingName"))
-        dur = (m.get("duration", 0) / 1000.0) if m else 0
+        dur = dur_s(m) if m else 0
         el = time.time() - (data.play_started or time.time())
         rrect(d, (110, 66, 782, 300), 18, T["mes_bg"])
         d.ellipse((136, 96, 216, 176), fill=T["mes_ic_bg"])
@@ -461,10 +538,12 @@ class Painter:
         spaced(d, 238, 92, "IN CORSO", F("Barlow-Bold", 17), T["mes_sub"], 2)
         d.text((236, 112), fit(d, name.upper(), F("BarlowCondensed-Bold", 58), 520), font=F("BarlowCondensed-Bold", 58), fill=T["mes_fg"])
         if m:
-            d.text((238, 180), "%d colpi · durata %d s" % (m.get("noteCount", 0), round(dur)), font=F("Barlow-SemiBold", 18), fill=T["mes_sub"])
+            d.text((238, 180), "%d colpi · durata %s" % (m.get("noteCount", 0), mmss(dur)), font=F("Barlow-SemiBold", 18), fill=T["mes_sub"])
         # avanzamento
         bx0, bx1, by = 136, 756, 236
         rrect(d, (bx0, by, bx1, by + 22), 11, T["mes_ic_bg"])
+        if dur > 0:
+            el = min(el, dur)   # non contare oltre la durata: la centralina sta chiudendo
         frac = min(1.0, el / dur) if dur > 0 else 0
         if frac > 0.02:
             rrect(d, (bx0 + 3, by + 3, bx0 + 3 + int((bx1 - bx0 - 6) * frac), by + 19), 8, T["mes_ic"])
@@ -482,7 +561,7 @@ class Painter:
 
         def row(dd, m, box):
             dd.text((box[0] + 20, box[1] + 9), fit(dd, nice(m.get("name") or "Melodia"), F("Barlow-Bold", 23), 440), font=F("Barlow-Bold", 23), fill=T["text"])
-            dd.text((box[0] + 20, box[1] + 40), "n. %d · %d colpi · %d s" % (m.get("index", 0), m.get("noteCount", 0), round(m.get("duration", 0) / 1000.0)), font=F("Barlow-SemiBold", 16), fill=T["muted"])
+            dd.text((box[0] + 20, box[1] + 40), "n. %d · %d colpi · %s" % (m.get("index", 0), m.get("noteCount", 0), mmss(dur_s(m))), font=F("Barlow-SemiBold", 16), fill=T["muted"])
             b = (box[2] - 140, box[1] + 12, box[2] - 14, box[3] - 12)
             self.button(dd, b, "Prova", primary=True)
             st.hits.append(((b[0] - 20, box[1], box[2], box[3]), ("play", m.get("index", 0), nice(m.get("name") or "melodia"))))
@@ -626,6 +705,24 @@ class Painter:
         d.text((x, 414), lab, font=f, fill=col)
         ctext(d, (0, 448, W, 478), "tocca lo schermo", F("Barlow-SemiBold", 15), T["muted"])
 
+    def versetto(self, img, d, data, now, st):
+        v = st.verse or versetti()[0]
+        icon(d, "cross", W // 2 - 20, 26, 40, T["accent"], 2.2)
+        maxw = 660
+        for size in (40, 36, 32, 29, 26):
+            f = F("BarlowSemiCondensed-Bold", size)
+            lines = wrap("«" + v["text"] + "»", f, maxw)
+            lh = int(size * 1.28)
+            if len(lines) * lh <= 270:
+                break
+        y = 92 + (290 - len(lines) * lh) // 2
+        for ln in lines:  # stessa linea di base per ogni riga
+            d.text(((W - textw(f, ln)) // 2, y), ln, font=f, fill=T["text"])
+            y += lh
+        fr = F("Barlow-Bold", 24)
+        ctext(d, (0, 392, W, 428), v["ref"], fr, T["accent"])
+        ctext(d, (0, 444, W, 474), "tocca per tornare  ·  tasto destro: un’altra frase", F("Barlow-SemiBold", 15), T["muted"])
+
     # --- sovrapposizioni ---
     def modal(self, img, st):
         m = st.modal
@@ -655,7 +752,10 @@ class Painter:
     def screen_name(self, data, st):
         if st.standby:
             return "standby"
+        if st.verse:
+            return "versetto"
         if data.playing:
+            st.verse = None
             return "playing"
         if data.fail >= 3 and not st.modal:
             return "offline"
@@ -663,11 +763,11 @@ class Painter:
 
     def render(self, data, now, st):
         name = self.screen_name(data, st)
-        if name == "standby":
+        if name in ("standby", "versetto"):
             img = Image.new("RGB", (W, H), T["bg"])
             d = ImageDraw.Draw(img)
             st.hits = [((0, 0, W, H), ("wake",))]
-            self.standby(img, d, data, now, st)
+            getattr(self, name)(img, d, data, now, st)
             return img
         img = self.frames[name].copy()
         d = ImageDraw.Draw(img)
@@ -748,6 +848,21 @@ class Touch:
                 time.sleep(3)
 
 
+# Conversione RGB888 -> RGB565 little-endian con tabelle (tutto in C dentro Pillow):
+# byte alto = RRRRRGGG, byte basso = GGGBBBBB. Circa 10 volte piu' veloce di ImageMath.
+_LUT = {
+    "hi_r": [v & 0xF8 for v in range(256)], "hi_g": [v >> 5 for v in range(256)],
+    "lo_g": [(v << 3) & 0xE0 for v in range(256)], "lo_b": [v >> 3 for v in range(256)],
+}
+
+
+def rgb565(img):
+    r, g, b = img.convert("RGB").split()
+    hi = ImageChops.add(r.point(_LUT["hi_r"]), g.point(_LUT["hi_g"]))
+    lo = ImageChops.add(g.point(_LUT["lo_g"]), b.point(_LUT["lo_b"]))
+    return Image.merge("LA", (lo, hi)).tobytes()  # per pixel: basso, alto
+
+
 class Screen:
     FBIOGET_VSCREENINFO, FBIOPAN_DISPLAY = 0x4600, 0x4606
 
@@ -760,14 +875,8 @@ class Screen:
     def show(self, img):
         if ROTATE in (90, 270):
             img = img.transpose(Image.ROTATE_90 if ROTATE == 90 else Image.ROTATE_270)
-        r, g, b = img.convert("RGB").split()
-        px = ImageMath.eval("((r>>3)<<11) | ((g>>2)<<5) | (b>>3)", r=r, g=g, b=b)
-        b32 = px.tobytes("raw", "I")  # 32 bit little-endian: i 2 byte bassi sono il pixel RGB565
-        data = bytearray(len(b32) // 2)
-        data[0::2] = b32[0::4]
-        data[1::2] = b32[1::4]
         os.lseek(self.fd, 0, os.SEEK_SET)
-        os.write(self.fd, data)
+        os.write(self.fd, rgb565(img))
         self.struct.pack_into("I", self.var, 20, 0)
         self.fcntl.ioctl(self.fd, self.FBIOPAN_DISPLAY, bytes(self.var))
 
@@ -776,7 +885,7 @@ class Screen:
 def do_action(act, st, data, run_bg, painter):
     kind = act[0]
     if kind == "wake":
-        st.standby = False; st.tab = "home"
+        st.standby = False; st.verse = None; st.tab = "home"
     elif kind == "tab":
         st.tab, st.modal, st.scroll = act[1], None, 0
     elif kind == "scroll":
@@ -793,7 +902,7 @@ def do_action(act, st, data, run_bg, painter):
             return
         idx, name = act[1], act[2]
         st.modal = {"title": "Avviare %s?" % name, "text": "Le campane suoneranno subito.", "yes": "Avvia",
-                    "action": (lambda: api_post("/api/test-melody", {"melodyId": idx}), "%s avviata" % name)}
+                    "action": (lambda: (api_post("/api/test-melody", {"melodyId": idx}), setattr(data, "started_hint", time.time())), "%s avviata" % name)}
     elif kind == "toggle":
         if not data.status:
             return
@@ -839,7 +948,7 @@ def sample_data():
                    "ntpSynced": True, "rtcConnected": True}
     data.last_ok = datetime(2026, 11, 5, 17, 42, 5)
     data.melodies = [{"index": 0, "name": "FUNERALE", "noteCount": 30, "duration": 90000},
-                     {"index": 1, "name": "CHIAMATA MESSA", "noteCount": 88, "duration": 40000},
+                     {"index": 1, "name": "CHIAMATA MESSA", "noteCount": 88, "duration": 18000, "realMs": 97000},
                      {"index": 2, "name": "Angelus", "noteCount": 33, "duration": 60000},
                      {"index": 3, "name": "Festa grande", "noteCount": 120, "duration": 75000}]
     data.weekly = [{"isActive": True, "dayOfWeek": 0, "hour": 10, "minute": 45, "melodyIndex": 1},
@@ -856,7 +965,7 @@ def gallery(outdir):
     shots = []
     for theme in ("chiaro", "contrasto"):
         p = Painter(theme)
-        for name in ("home", "conferma", "playing", "melodie", "orari", "sistema", "offline", "standby"):
+        for name in ("home", "conferma", "playing", "melodie", "orari", "sistema", "offline", "standby", "versetto"):
             data, st = sample_data(), State()
             if name == "conferma":
                 do_action(("play", 1, "CHIAMATA MESSA"), st, data, None, p)
@@ -866,6 +975,8 @@ def gallery(outdir):
                 data.fail = 3
             elif name == "standby":
                 st.standby = True
+            elif name == "versetto":
+                st.verse = max(versetti(), key=lambda v: len(v["text"]))
             elif name != "home":
                 st.tab = name
             img = p.render(data, now, st)
@@ -904,6 +1015,19 @@ def main():
             events.put(("redraw",))
         threading.Thread(target=w, daemon=True).start()
 
+    def poller():  # aggiorna i dati in sottofondo e chiede un ridisegno quando cambiano
+        last = None
+        while True:
+            try:
+                data.refresh()
+                sig = (json.dumps(data.status, sort_keys=True), data.fail, len(data.weekly or []), len(data.events or []),
+                       sum(1 for m in data.melodies or [] if "realMs" in m))
+                if sig != last:
+                    last = sig; events.put(("redraw",))
+            except Exception as ex:
+                print("dati errore:", ex, flush=True)
+            time.sleep(0.5)
+    threading.Thread(target=poller, daemon=True).start()
     try:
         Touch(events)
     except Exception as ex:
@@ -929,19 +1053,22 @@ def main():
             elif ev and ev[0] == "key":
                 n = ev[1]
                 if n == 1:            # centrale: Home
-                    st.tab, st.modal, st.scroll = "home", None, 0
-                elif n == 2:          # destro: Indietro
+                    st.tab, st.modal, st.scroll, st.verse = "home", None, 0, None
+                elif n == 2:          # destro: Indietro; dalla Home apre un versetto (chicca nascosta)
                     if st.modal:
                         st.modal = None
+                    elif st.verse or (st.tab == "home" and not data.playing):
+                        import random
+                        scelte = [v for v in versetti() if v is not st.verse] or versetti()
+                        st.verse = random.choice(scelte)
                     else:
                         st.tab, st.scroll = "home", 0
                 else:                 # sinistro: scheda successiva
+                    st.verse = None
                     names = [t[0] for t in TABS]
                     st.tab, st.modal, st.scroll = names[(names.index(st.tab) + 1) % len(names)], None, 0
             if not st.standby and not st.modal and not data.playing and time.time() - st.last_touch > IDLE_STANDBY:
                 st.standby = True
-            if ev is None or time.time() - last_draw > 9:
-                data.refresh()
             scr.show(p.render(data, datetime.now(), st))
             if ev is None:
                 last_draw = time.time()
