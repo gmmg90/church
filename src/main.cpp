@@ -19,6 +19,7 @@
 #include "include/telegram_bot.h"      // v2.3.9: Bot Telegram
 #include "include/command_handler.h"   // v2.3.10: Unificazione Telegram + HTTP
 #include "include/web_assets.h"        // Pagine web compresse (generato da tools/embed_web.py)
+#include "include/serial_bridge.h"      // Ponte seriale verso l'Orange Pi
 
 // Pin I2C di default per ESP32 (T-Display): SDA=21, SCL=22, sovrascrivibili da config.h
 #ifndef I2C_SDA_PIN
@@ -952,6 +953,9 @@ void setup() {
   setupWebServer();
   server.begin();
   Serial.println("Web server avviato");
+
+  // Ponte seriale verso l'Orange Pi (stesse API del Wi-Fi, via cavo)
+  serialBridgeBegin();
 
   // === COMMAND HANDLER SETUP (v2.3.10) - Unificazione Telegram + HTTP ===
   CommandHandler& cmdHandler = CommandHandler::getInstance();

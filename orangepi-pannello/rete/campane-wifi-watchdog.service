@@ -1,0 +1,12 @@
+[Unit]
+Description=Riconnessione automatica Wi-Fi pannello campane
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/sbin/campane-wifi-watchdog.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

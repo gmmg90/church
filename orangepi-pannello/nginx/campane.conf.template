@@ -3,15 +3,17 @@
 # Entrambe le porte ascoltano SOLO su 127.0.0.1: dall'esterno si arriva
 # unicamente tramite il tunnel Cloudflare (e dal touchscreen locale).
 #
-# Il Wi-Fi della centralina perde parecchi pacchetti: la stessa centralina e'
-# elencata due volte cosi' nginx puo' RIPROVARE una richiesta fallita, e le
-# letture usano l'ultimo dato buono se la centralina non risponde.
+# La centralina si raggiunge via cavo seriale (ponte campane-seriale su :8090)
+# con il Wi-Fi come riserva; le letture usano l'ultimo dato buono se la
+# centralina non risponde.
 
 proxy_cache_path /var/cache/nginx/campane levels=1 keys_zone=campane:1m max_size=5m inactive=10m use_temp_path=off;
 
 upstream centralina {
-    server @ESP_HOST@:80 max_fails=0;
-    server @ESP_HOST@:80 max_fails=0;
+    # prima il ponte via cavo seriale (che passa da solo al Wi-Fi se il cavo
+    # non risponde); se il ponte stesso e' fermo, direttamente la centralina.
+    server 127.0.0.1:8090 max_fails=0;
+    server @ESP_HOST@:80 backup;
 }
 
 # ------------------------------------------------------------------
@@ -32,7 +34,7 @@ server {
     proxy_set_header Connection "close";
     proxy_set_header Host $host;
     proxy_connect_timeout 6s;
-    proxy_read_timeout 12s;
+    proxy_read_timeout 16s;
     proxy_send_timeout 12s;
     proxy_next_upstream error timeout http_502 http_503 http_504;
     proxy_next_upstream_tries 2;

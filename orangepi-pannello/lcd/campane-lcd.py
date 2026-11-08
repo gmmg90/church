@@ -750,13 +750,13 @@ class Painter:
         d.text((x0 + 24, 409), msg, font=f, fill="#FFFFFF")
 
     def screen_name(self, data, st):
+        if data.playing:  # ha la precedenza su tutto, anche sul riposo: si vede la barra e lo STOP
+            st.verse = None
+            return "playing"
         if st.standby:
             return "standby"
         if st.verse:
             return "versetto"
-        if data.playing:
-            st.verse = None
-            return "playing"
         if data.fail >= 3 and not st.modal:
             return "offline"
         return st.tab
@@ -1042,7 +1042,7 @@ def main():
         try:
             if ev and ev[0] in ("tap", "key"):
                 st.last_touch = time.time()
-                if st.standby:  # il primo tocco sveglia soltanto
+                if st.standby and not data.playing:  # il primo tocco sveglia soltanto
                     st.standby = False; st.tab = "home"; ev = ("redraw",)
             if ev and ev[0] == "tap":
                 x, y = ev[1], ev[2]
