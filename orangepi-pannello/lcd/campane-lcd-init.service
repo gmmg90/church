@@ -1,0 +1,11 @@
+[Unit]
+Description=Inizializza schermo LCD pannello campane
+ConditionPathExists=/sys/devices/platform/rda-fb/enabled
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/campane-lcd-init.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

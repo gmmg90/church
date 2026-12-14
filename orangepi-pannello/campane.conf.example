@@ -19,3 +19,8 @@ KIOSK_USER="campane"
 # Token del tunnel Cloudflare (lo ottieni nel pannello Cloudflare).
 # Se lo lasci vuoto il tunnel si installa dopo, a mano (vedi LEGGIMI.md).
 CF_TOKEN=""
+
+# Avvisi Telegram dall'Orange Pi (centralina ferma, cavo staccato...).
+# Stesso token del bot della centralina (SECRET_TELEGRAM_BOT_TOKEN in secrets.h).
+# I destinatari sono gli utenti autorizzati della centralina, letti da sola.
+TG_TOKEN=

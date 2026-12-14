@@ -8,3 +8,4 @@
 orangepi-pannello/wifi.conf
 orangepi-pannello/campane.conf
 src/include/secrets.h
+__pycache__/

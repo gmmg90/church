@@ -43,8 +43,8 @@ namespace Validators {
             return ValidationResult::failure("Melodia vuota (nessuna nota)");
         }
         
-        if (notes.size() > 100) { // MAX_NOTES_PER_MELODY
-            return ValidationResult::failure("Troppe note (max 100)");
+        if (notes.size() > 240) { // MAX_MELODY_STEPS
+            return ValidationResult::failure("Troppe note (max 240)");
         }
         
         // Valida ogni singola nota

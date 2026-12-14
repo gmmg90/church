@@ -2,19 +2,45 @@
 # File generato da install.sh a partire da questo modello.
 # Entrambe le porte ascoltano SOLO su 127.0.0.1: dall'esterno si arriva
 # unicamente tramite il tunnel Cloudflare (e dal touchscreen locale).
+#
+# La centralina si raggiunge via cavo seriale (ponte campane-seriale su :8090)
+# con il Wi-Fi come riserva; le letture usano l'ultimo dato buono se la
+# centralina non risponde.
 
-proxy_cache_path /var/cache/nginx/campane levels=1 keys_zone=campane:1m max_size=5m inactive=30s use_temp_path=off;
+proxy_cache_path /var/cache/nginx/campane levels=1 keys_zone=campane:1m max_size=5m inactive=10m use_temp_path=off;
+
+upstream centralina {
+    # prima il ponte via cavo seriale (che passa da solo al Wi-Fi se il cavo
+    # non risponde); se il ponte stesso e' fermo, direttamente la centralina.
+    server 127.0.0.1:8090 max_fails=0;
+    server @ESP_HOST@:80 backup;
+}
 
 # ------------------------------------------------------------------
-# 8080 - Pannello touch (pagina nuova) + API filtrate verso l'ESP32
+# 8080 - Pannello (campane.gelarredi.it): pannello touch, Web UI completa
+#        in /avanzate/ e API della centralina
 # ------------------------------------------------------------------
 server {
     listen 127.0.0.1:8080;
+    # rete locale: http://<IP dell'Orange Pi>/ (senza login, come la centralina)
+    listen 80 default_server;
     server_name _;
     root /opt/campane/panel;
     index index.html;
 
-    client_max_body_size 64k;
+    client_max_body_size 1m;   # /api/restore riceve un backup
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "close";
+    proxy_set_header Host $host;
+    # chi ha mandato il comando (per il registro): IP in rete locale; da
+    # Cloudflare arriva anche Cf-Access-Authenticated-User-Email
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_connect_timeout 6s;
+    proxy_read_timeout 16s;
+    proxy_send_timeout 12s;
+    proxy_next_upstream error timeout http_502 http_503 http_504;
+    proxy_next_upstream_tries 2;
 
     location = / {
         try_files /index.html =404;
@@ -23,50 +49,118 @@ server {
     location = /index.html {
         add_header Cache-Control "no-cache";
     }
+    location ^~ /fonts/ {
+        add_header Cache-Control "public, max-age=2592000";
+    }
+    # App installabile sul telefono (PWA): manifest, service worker, icone
+    location = /manifest.webmanifest {
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache";
+    }
+    location = /sw.js {
+        default_type application/javascript;
+        add_header Cache-Control "no-cache";
+        add_header Service-Worker-Allowed "/";
+    }
+    location ^~ /icons/ {
+        add_header Cache-Control "public, max-age=604800";
+    }
 
-    # Solo i comandi che servono al pannello. Tutto il resto (reset WiFi,
-    # restore, impostazioni di rete, relè diretti...) NON passa di qui.
-    location ~ ^/api/(status|time|melodies|weekly-schedules|special-events|test-melody|stop-melody|emergency-stop|toggle-bells|ntp-resync|backup)$ {
-        proxy_pass http://@ESP_HOST@;
-        proxy_http_version 1.1;
-        proxy_set_header Connection "close";
-        proxy_set_header Host $host;
-        proxy_set_header Authorization "Basic @AUTH@";
-        proxy_connect_timeout 4s;
-        proxy_read_timeout 10s;
-        proxy_send_timeout 10s;
-
-        # micro-cache di 1 secondo sulle letture: l'ESP32 risponde 429 se
-        # lo interroghi piu' di ~6 volte al secondo (pannello + telefono).
-        proxy_cache campane;
-        proxy_cache_methods GET;
-        proxy_cache_valid 200 1s;
-        proxy_cache_lock on;
-        proxy_cache_use_stale error timeout updating;
+    # Comandi di arresto e accensione/spegnimento: ripeterli e' sicuro,
+    # quindi nginx li ripete anche se sono POST.
+    location ~ ^/api/(emergency-stop|stop-melody|toggle-bells)$ {
+        proxy_pass http://centralina;
+        proxy_next_upstream error timeout http_502 http_503 http_504 non_idempotent;
         add_header Cache-Control "no-store";
     }
 
-    location /api/ { return 403; }
+    # Solo i comandi che servono al pannello. Tutto il resto (reset WiFi,
+    # restore, impostazioni di rete, relè diretti...) NON passa di qui.
+    location ~ ^/api/(status|time|melodies|melody|weekly-schedules|special-events|test-melody|ntp-resync|backup)$ {
+        proxy_pass http://centralina;
+
+        # micro-cache sulle letture: la centralina risponde 429 se interrogata
+        # troppo spesso; se non risponde si usa l'ultimo dato buono.
+        proxy_cache campane;
+        proxy_cache_methods GET;
+        proxy_cache_valid 200 2s;
+        proxy_cache_lock on;
+        proxy_cache_lock_timeout 10s;
+        proxy_cache_use_stale error timeout updating http_502 http_503 http_504;
+        add_header Cache-Control "no-store";
+    }
+
+    # Web UI completa della centralina, servita dall'Orange Pi (pulsante
+    # "Gestione avanzata" nel pannello). Tutto e' dietro Cloudflare Access.
+    location = /avanzate { return 301 /avanzate/; }
+    location ^~ /avanzate/ {
+        alias /opt/campane/webui/;
+        index index.html;
+        add_header Cache-Control "no-cache";
+    }
+
+    # Registro storico (servizio campane-registro): pagina e API in sola lettura
+    location = /registro { return 301 /registro/; }
+    # Reti Wi-Fi (pagina Sistema -> Rete Wi-Fi): lettura e modifica. Le modifiche
+    # passano solo di qui; il resto del registro resta in sola lettura.
+    location ^~ /registro/api/wifi {
+        limit_except GET POST { deny all; }
+        client_max_body_size 4k;
+        proxy_pass http://127.0.0.1:8091;
+        proxy_read_timeout 60s;
+        add_header Cache-Control "no-store";
+    }
+    location ^~ /registro/api/ {
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:8091/;
+        proxy_read_timeout 15s;
+        add_header Cache-Control "no-store";
+    }
+    location ^~ /registro/ {
+        alias /opt/campane/registro/;
+        index index.html;
+        add_header Cache-Control "no-cache";
+    }
+
+    # Tutti gli altri comandi della centralina (usati dalla Web UI completa):
+    # nessuna cache e nessuna ripetizione automatica, tranne se la connessione
+    # non si apre proprio.
+    location /api/ {
+        proxy_pass http://centralina;
+        proxy_next_upstream error;
+        proxy_read_timeout 30s;
+        add_header Cache-Control "no-store";
+    }
     location / { return 404; }
 }
 
 # ------------------------------------------------------------------
-# 8081 - Web UI originale dell'ESP32 (completa), con password inserita
-#        dal proxy. Va esposta solo dietro Cloudflare Access.
+# 8081 - Web UI originale della centralina (completa). Le credenziali le
+#        inserisce chi accede (login della centralina): il proxy le lascia
+#        passare. Va esposta solo dietro Cloudflare Access.
 # ------------------------------------------------------------------
 server {
     listen 127.0.0.1:8081;
     server_name _;
     client_max_body_size 1m;
 
+    # Le pagine della Web UI (index.html, diag.html) sono le stesse incorporate
+    # nel firmware: le serve direttamente l'Orange Pi, perche' sul Wi-Fi debole
+    # della centralina il trasferimento di ~40 KB si interrompe. Alla centralina
+    # arrivano solo le richieste /api/. L'accesso e' protetto da Cloudflare Access.
+    root /opt/campane/webui;
+    location = / { try_files /index.html =404; add_header Cache-Control "no-cache"; }
+    location ~ ^/(index\.html|diag\.html|favicon\.svg)$ { add_header Cache-Control "no-cache"; }
+
     location / {
-        proxy_pass http://@ESP_HOST@;
+        proxy_pass http://centralina;
         proxy_http_version 1.1;
         proxy_set_header Connection "close";
         proxy_set_header Host $host;
-        proxy_set_header Authorization "Basic @AUTH@";
-        proxy_connect_timeout 4s;
-        proxy_read_timeout 30s;
+        proxy_connect_timeout 15s;
+        proxy_read_timeout 40s;
         proxy_send_timeout 30s;
+        proxy_next_upstream error timeout;
+        proxy_next_upstream_tries 2;
     }
 }

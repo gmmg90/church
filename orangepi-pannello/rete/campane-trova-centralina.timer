@@ -1,0 +1,9 @@
+[Unit]
+Description=Controlla ogni 3 minuti che la centralina campane sia raggiungibile
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=3min
+
+[Install]
+WantedBy=timers.target

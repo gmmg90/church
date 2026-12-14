@@ -1,0 +1,11 @@
+[Unit]
+Description=Ponte via cavo seriale verso la centralina campane
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -u /usr/local/sbin/campane-seriale.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

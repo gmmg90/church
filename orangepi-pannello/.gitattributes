@@ -1,0 +1,5 @@
+# Script e configurazioni per l Orange Pi: sempre fine riga Linux
+* text=auto eol=lf
+*.ttf binary
+*.fw binary
+*.png binary
