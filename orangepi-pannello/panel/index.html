@@ -178,6 +178,7 @@ main{flex:1;min-height:0;padding:16px 20px 18px;display:flex;gap:16px;overflow:h
   .hright{display:contents}
   .adv{order:2;height:36px;padding:0 10px;font-size:14px;gap:6px}
   .adv span{font-size:0} .adv span::after{content:"Avanzate";font-size:14px}
+  .adv.reg span::after{content:"Registro"}
   .chips{order:3;flex:1 0 100%;gap:12px;font-size:13px}
   #tAccWrap{display:none}
   .row .tm{font-size:28px;width:74px}
@@ -210,6 +211,8 @@ main{flex:1;min-height:0;padding:16px 20px 18px;display:flex;gap:16px;overflow:h
           <span id="tAccWrap"><i class="dot ok"></i><span id="tAcc">Locale</span></span>
           <span id="tTemp"></span>
         </div>
+        <a class="adv reg" href="/registro/" title="Registro storico: melodie, comandi, problemi">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h7M9 19h4"/></svg><span>Registro</span></a>
         <a class="adv" href="/avanzate/" title="Web UI completa della centralina">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Gestione avanzata</span></a>
       </div>

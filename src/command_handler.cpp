@@ -182,7 +182,7 @@ CommandHandler::CommandResult CommandHandler::getMelodyDetails(uint8_t melodyInd
     }
     
     CommandResult result(true, "Melody details retrieved");
-    result.jsonData = new DynamicJsonDocument(6144);
+    result.jsonData = new DynamicJsonDocument(16384);
     JsonDocument& doc = *result.jsonData;
     
     doc["index"] = melodyIndex;
@@ -460,7 +460,7 @@ CommandHandler::CommandResult CommandHandler::saveMelody(const String& jsonPaylo
         return CommandResult(false, "BellController non disponibile");
     }
 
-    DynamicJsonDocument doc(12288);
+    DynamicJsonDocument doc(jsonPayload.length() * 2 + 1024);  // ~2x il testo: basta e non chiede blocchi enormi
     DeserializationError err = deserializeJson(doc, jsonPayload);
     if (err) {
         return CommandResult(false, "JSON non valido");
@@ -523,7 +523,7 @@ CommandHandler::CommandResult CommandHandler::updateMelody(const String& jsonPay
         return CommandResult(false, "BellController non disponibile");
     }
 
-    DynamicJsonDocument doc(12288);
+    DynamicJsonDocument doc(jsonPayload.length() * 2 + 1024);
     DeserializationError err = deserializeJson(doc, jsonPayload);
     if (err) {
         return CommandResult(false, "JSON non valido");

@@ -127,7 +127,7 @@ namespace Config {
     // ===== LIMITS =====
     namespace Limits {
         constexpr uint8_t MAX_MELODIES = 10;
-        constexpr uint8_t MAX_NOTES_PER_MELODY = 100;
+        constexpr uint8_t MAX_NOTES_PER_MELODY = 240;
         constexpr uint16_t MIN_NOTE_DURATION_MS = 50;
         constexpr uint16_t MAX_NOTE_DURATION_MS = 5000;
         constexpr uint16_t MAX_NOTE_DELAY_MS = 10000;
@@ -196,7 +196,7 @@ namespace Timing {
 // Programmazione
 #define MAX_WEEKLY_SCHEDULES 64         // Max programmazioni settimanali (aumentato da 20)
 #define MAX_SPECIAL_EVENTS 10           // Max eventi speciali
-#define MAX_MELODY_STEPS 120            // Max passi per melodia (aumentato per scampanio fitto)
+#define MAX_MELODY_STEPS 240            // Max colpi per melodia (noteCount e' uint8_t: max 255)
 
 namespace Temperature {
     // Monitoraggio temperatura ESP32

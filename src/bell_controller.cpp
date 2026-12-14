@@ -470,7 +470,7 @@ Result BellController::updateMelody(uint8_t index, const char* name, BellNote* n
 // Intervalli misurati tra i colpi: 470ms, 440ms, 240ms, poi 700ms prima della cella successiva.
 // L'intervallo reale tra due colpi è max(duration precedente, delay successivo):
 // la durata impulso (200ms) deve restare sotto l'intervallo più breve (240ms).
-// 22 celle (11 coppie A+B) = 88 colpi, circa 40s.
+// 50 celle (25 coppie A+B) = 200 colpi, circa 92s (era 88 colpi, circa 40s: troppo breve).
 void BellController::buildMassCall(BellNote* notes) {
     static const uint8_t cellA[4] = {1, 2, 1, 2};
     static const uint8_t cellB[4] = {1, 1, 1, 2};

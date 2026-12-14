@@ -33,6 +33,9 @@ server {
     proxy_http_version 1.1;
     proxy_set_header Connection "close";
     proxy_set_header Host $host;
+    # chi ha mandato il comando (per il registro): IP in rete locale; da
+    # Cloudflare arriva anche Cf-Access-Authenticated-User-Email
+    proxy_set_header X-Real-IP $remote_addr;
     proxy_connect_timeout 6s;
     proxy_read_timeout 16s;
     proxy_send_timeout 12s;
@@ -79,6 +82,20 @@ server {
     location = /avanzate { return 301 /avanzate/; }
     location ^~ /avanzate/ {
         alias /opt/campane/webui/;
+        index index.html;
+        add_header Cache-Control "no-cache";
+    }
+
+    # Registro storico (servizio campane-registro): pagina e API in sola lettura
+    location = /registro { return 301 /registro/; }
+    location ^~ /registro/api/ {
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:8091/;
+        proxy_read_timeout 15s;
+        add_header Cache-Control "no-store";
+    }
+    location ^~ /registro/ {
+        alias /opt/campane/registro/;
         index index.html;
         add_header Cache-Control "no-cache";
     }

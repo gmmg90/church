@@ -1,0 +1,12 @@
+[Unit]
+Description=Registro storico e sorveglianza della centralina campane
+After=network.target campane-seriale.service
+
+[Service]
+Environment=PYTHONIOENCODING=utf-8
+ExecStart=/usr/bin/python3 -u /usr/local/sbin/campane-registro.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

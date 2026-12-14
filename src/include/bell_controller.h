@@ -63,7 +63,7 @@ public:
     void loadDefaultMelodies();  // Carica melodie predefinite
     bool migrateLegacyMassCall();  // Aggiorna la vecchia CHIAMATA MESSA predefinita salvata su FS
 
-    static constexpr int MASS_CALL_NOTES = 88;
+    static constexpr int MASS_CALL_NOTES = 200;
     static void buildMassCall(BellNote* notes);
     
     // Getters per API

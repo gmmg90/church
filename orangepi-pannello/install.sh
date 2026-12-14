@@ -38,6 +38,18 @@ mkdir -p /opt/campane/panel
 install -m 644 "$DIR/panel/index.html" /opt/campane/panel/index.html
 install -m 755 "$DIR/kiosk/start-kiosk.sh" /opt/campane/start-kiosk.sh
 
+echo "==> 3b    Collegamento via cavo, controllo Wi-Fi e registro storico"
+mkdir -p /opt/campane/registro /var/lib/campane
+install -m 644 "$DIR/registro/index.html" /opt/campane/registro/index.html
+for s in campane-seriale.py campane-registro.py campane-wifi-watchdog.sh; do
+  install -m 755 "$DIR/rete/$s" "/usr/local/sbin/$s"
+done
+for u in campane-seriale.service campane-registro.service campane-wifi-watchdog.service; do
+  install -m 644 "$DIR/rete/$u" "/etc/systemd/system/$u"
+done
+systemctl daemon-reload
+systemctl enable --now campane-seriale.service campane-registro.service campane-wifi-watchdog.service
+
 echo "==> 4/6  Configuro nginx"
 AUTH="$(printf '%s:%s' "$ESP_USER" "$ESP_PASS" | base64 -w0)"
 TPL="$(cat "$DIR/nginx/campane.conf.template")"

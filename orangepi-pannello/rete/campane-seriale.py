@@ -3,7 +3,7 @@
 # Ascolta su 127.0.0.1:8090: nginx lo usa per primo e passa al Wi-Fi se il cavo
 # non risponde. Protocollo descritto in src/include/serial_bridge.h del firmware.
 # Compatibile con Python 3.5 (Ubuntu 16.04).
-import os, select, socketserver, sys, termios, threading, time
+import http.client, json, os, select, socketserver, sys, termios, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 DEV = os.environ.get("CAMPANE_SERIAL", "/dev/ttyS2")   # pin 8 (TX) e 10 (RX) del connettore
@@ -134,6 +134,61 @@ def wifi_request(method, path, body):
             time.sleep(0.5)
 
 
+NOMI_COMANDI = {
+    "/api/emergency-stop": "STOP di emergenza",
+    "/api/stop-melody": "Ferma melodia",
+    "/api/toggle-bells": "Abilita/disabilita campane",
+    "/api/test-melody": "Suona melodia",
+    "/api/play-melody": "Suona melodia",
+    "/api/ntp-resync": "Risincronizza ora",
+    "/api/weekly-schedules": "Modifica orari settimanali",
+    "/api/special-events": "Modifica eventi speciali",
+    "/api/melody": "Modifica melodia",
+    "/api/melodies": "Modifica melodie",
+    "/api/restore": "Ripristino backup",
+}
+
+
+def registra_comando(method, path, body, code, headers):
+    """Annota nel registro (campane-registro) un comando arrivato dal pannello o dal web."""
+    p = path.split("?", 1)[0]
+    testo = NOMI_COMANDI.get(p, "%s %s" % (method, p))
+    if body and p not in ("/api/restore",) and len(body) <= 200:
+        try:
+            d = json.loads(body.decode("utf-8", "replace"))
+            extra = d.get("name") or d.get("melodyName")
+            if extra is None and isinstance(d, dict):
+                for k in ("melodyIndex", "index", "id", "enabled"):
+                    if k in d:
+                        extra = "%s=%s" % (k, d[k])
+                        break
+            if extra is not None:
+                testo += " (%s)" % extra
+        except Exception:
+            pass
+    if code >= 400:
+        testo += " - ESITO %d" % code
+    email = headers.get("Cf-Access-Authenticated-User-Email")
+    ip = headers.get("X-Real-IP") or ""
+    if email:
+        origine = "web: " + email
+    elif ip in ("127.0.0.1", "::1", ""):
+        origine = "schermo / Orange Pi"
+    else:
+        origine = "rete locale " + ip
+
+    def invia():
+        try:
+            c = http.client.HTTPConnection("127.0.0.1", 8091, timeout=5)
+            c.request("POST", "/comando", body=json.dumps({"testo": testo, "origine": origine}).encode("utf-8"),
+                      headers={"Content-Type": "application/json", "Connection": "close"})
+            c.getresponse().read()
+            c.close()
+        except Exception:
+            pass  # registro fermo: il comando e' comunque stato eseguito
+    threading.Thread(target=invia, daemon=True).start()
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
 
@@ -141,6 +196,8 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _send(self, code, ctype, data, via):
+        if self.command != "GET":
+            registra_comando(self.command, self.path, self._body, code, self.headers)
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
@@ -151,6 +208,7 @@ class Handler(BaseHTTPRequestHandler):
     def _go(self):
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(n) if n else b""
+        self._body = body
         if link.ok:
             tries = 3 if self.command == "GET" else 1
             for t in range(tries):

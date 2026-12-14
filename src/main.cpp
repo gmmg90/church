@@ -170,6 +170,52 @@ inline bool isButtonPressedLevel(int rawLevel, bool activeLow) {
   return activeLow ? (rawLevel == LOW) : (rawLevel == HIGH);
 }
 
+// ===== Pulsante STOP (GPIO13) in un task dedicato =====
+// Prima veniva letto in loop(): se loop() era occupato (display, relè, programmazioni)
+// una pressione breve poteva andare persa. Il task lo legge ogni 5 ms con priorita'
+// piu' alta di loop() e ferma subito i relè; loop() manda poi notifiche e riavvio.
+static volatile bool stopButtonEvent = false;
+static volatile bool stopButtonRestart = false;
+static volatile bool stopButtonDown = false;      // stato filtrato, esposto in /api/status
+static volatile uint32_t stopButtonPresses = 0;
+static String stopButtonStoppedMelody;
+
+static void stopButtonTask(void *) {
+  constexpr uint32_t POLL_MS = 5, DEBOUNCE_MS = 30, RESTART_HOLD_MS = 3000;
+  bool stable = isButtonPressedLevel(digitalRead(RESET_BUTTON_PIN), Hardware::RESET_BUTTON_ACTIVE_LOW);
+  bool armed = !stable;                // premuto (o in corto) all'avvio: aspetta il rilascio
+  uint32_t rawSince = millis(), pressedAt = 0;
+  bool lastRaw = stable, restartFired = false;
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(POLL_MS));
+    bool raw = isButtonPressedLevel(digitalRead(RESET_BUTTON_PIN), Hardware::RESET_BUTTON_ACTIVE_LOW);
+    uint32_t now = millis();
+    if (raw != lastRaw) { lastRaw = raw; rawSince = now; }
+    if (raw != stable && now - rawSince >= DEBOUNCE_MS) {
+      stable = raw;
+      stopButtonDown = raw;
+      if (raw && armed) {
+        pressedAt = now;
+        restartFired = false;
+        stopButtonPresses = stopButtonPresses + 1;
+        bool wasPlaying = bellController.isPlayingMelody();
+        if (wasPlaying) {
+          stopButtonStoppedMelody = bellController.getMelodyName(bellController.getCurrentMelodyIndex());
+        }
+        bellController.stopMelody();
+        bellController.emergencyStop();   // stacca anche un colpo singolo in corso
+        stopButtonEvent = true;
+      } else if (!raw) {
+        armed = true;
+      }
+    }
+    if (stable && armed && !restartFired && now - pressedAt >= RESTART_HOLD_MS) {
+      restartFired = true;
+      stopButtonRestart = true;
+    }
+  }
+}
+
 // === FUNZIONI DI UTILITY ===
 
 // Calcola automaticamente se siamo in ora legale (DST) per l'Italia
@@ -716,35 +762,44 @@ String getTemperatureStatus() {
 }
 
 // === MELODIE: SALVATAGGIO/CARICAMENTO SU FS ===
+// Scrive il JSON un pezzo alla volta (nessun documento grande in memoria: con melodie
+// da 200+ colpi un unico blocco da 32 KB spesso non e' disponibile). Prima su un file
+// temporaneo, poi lo sostituisce: se qualcosa va storto il file buono resta intatto.
 bool saveAllMelodiesToFS() {
-  DynamicJsonDocument doc(32768);
-  JsonArray arr = doc.createNestedArray("melodies");
-  for (int i = 0; i < 10; i++) {
-    if (!melodies[i].isActive) continue;
-    JsonObject m = arr.createNestedObject();
-    m["id"] = i;
-    m["name"] = melodies[i].name;
-    m["noteCount"] = melodies[i].noteCount;
-    JsonArray ns = m.createNestedArray("notes");
-    for (int j = 0; j < melodies[i].noteCount; j++) {
-      JsonObject n = ns.createNestedObject();
-      n["bellNumber"] = melodies[i].notes[j].bellNumber;
-      n["duration"] = melodies[i].notes[j].duration;
-      n["delay"] = melodies[i].notes[j].delay;
-    }
-  }
-  fs::File f = SPIFFS.open(MELODIES_FS, "w");
+  static const char *TMP = "/melodies.tmp";
+  fs::File f = SPIFFS.open(TMP, "w");
   if (!f) return false;
-  bool ok = serializeJson(doc, f) > 0;
+  bool ok = f.print("{\"melodies\":[") > 0;
+  bool first = true;
+  for (int i = 0; i < 10 && ok; i++) {
+    if (!melodies[i].isActive) continue;
+    StaticJsonDocument<96> nameDoc;            // per l'escape corretto del nome
+    nameDoc.set(melodies[i].name);
+    if (!first) f.print(',');
+    first = false;
+    f.printf("{\"id\":%d,\"name\":", i);
+    serializeJson(nameDoc, f);
+    f.printf(",\"noteCount\":%u,\"notes\":[", (unsigned)melodies[i].noteCount);
+    for (int j = 0; j < melodies[i].noteCount; j++) {
+      const BellNote &n = melodies[i].notes[j];
+      ok = f.printf("%s{\"bellNumber\":%u,\"duration\":%u,\"delay\":%u}", j ? "," : "",
+                    (unsigned)n.bellNumber, (unsigned)n.duration, (unsigned)n.delay) > 0;
+      if (!ok) break;
+    }
+    f.print("]}");
+  }
+  ok = ok && f.print("]}") > 0;
   f.close();
-  return ok;
+  if (!ok) { SPIFFS.remove(TMP); return false; }
+  SPIFFS.remove(MELODIES_FS);
+  return SPIFFS.rename(TMP, MELODIES_FS);
 }
 
 bool loadMelodiesFromFS() {
   if (!SPIFFS.exists(MELODIES_FS)) return true; // niente da caricare
   fs::File f = SPIFFS.open(MELODIES_FS, "r");
   if (!f) return false;
-  DynamicJsonDocument doc(32768);
+  DynamicJsonDocument doc(f.size() * 2 + 1024);  // proporzionato al file
   DeserializationError err = deserializeJson(doc, f);
   f.close();
   if (err) return false;
@@ -919,7 +974,9 @@ void setup() {
 
   // Pulsante fisico per avvio "CHIAMATA MESSA" (GPIO32 - pulsante esterno)
   pinMode(MASS_BUTTON_PIN, INPUT_PULLUP); // Usa pullup interno
-  pinMode(RESET_BUTTON_PIN, INPUT_PULLUP); // Pulsante riavvio manuale (GPIO13)
+  pinMode(RESET_BUTTON_PIN, INPUT_PULLUP); // Pulsante STOP / riavvio (GPIO13)
+  // core 1 come loop(), priorita' 3 (loop() e' a 1): risponde anche se loop() e' occupato
+  xTaskCreatePinnedToCore(stopButtonTask, "stopButton", 4096, nullptr, 3, nullptr, 1);
 
   // Pulsante di configurazione (GPIO0 - boot button)
   pinMode(CONFIG_BUTTON_PIN, INPUT_PULLUP);
@@ -1188,49 +1245,25 @@ void loop() {
   }
 
   // === PULSANTE STOP / RIAVVIO (GPIO13) ===
-  // Pressione (>=50ms): ferma subito melodia e relè, con notifica Telegram.
-  // Tenuto 3 secondi: riavvia. Invia notifica Telegram prima del restart.
-  {
-    static bool lastResetState = true;   // pull-up: true = rilasciato
-    static uint32_t resetPressStart = 0;
-    static bool resetHandled = false;
-    static bool stopHandled = false;
-    static constexpr uint32_t STOP_DEBOUNCE_MS = 50;
-    static constexpr uint32_t RESET_HOLD_MS = 3000;
-
-    bool resetState = digitalRead(RESET_BUTTON_PIN);
-    bool resetPressed = isButtonPressedLevel(resetState, Hardware::RESET_BUTTON_ACTIVE_LOW);
-
-    if (resetPressed && !resetHandled) {
-      if (lastResetState) {                      // fronte di discesa
-        resetPressStart = millis();
-        stopHandled = false;
-      }
-      if (!stopHandled && millis() - resetPressStart >= STOP_DEBOUNCE_MS) {
-        stopHandled = true;
-        bool wasPlaying = bellController.isPlayingMelody();
-        String name = wasPlaying ? String(bellController.getMelodyName(bellController.getCurrentMelodyIndex())) : String();
-        bellController.stopMelody();
-        bellController.emergencyStop();          // stacca anche un colpo singolo in corso
-        Serial.println("[STOP] Pulsante GPIO13: arresto immediato");
-        if (wasPlaying && telegramBot.isEnabled()) {
-          telegramBot.sendNotification("⏹ Melodia \"" + name + "\" fermata con il pulsante.");
-        }
-      }
-      if (millis() - resetPressStart >= RESET_HOLD_MS) {
-        Serial.println("[RESET] Pulsante GPIO13 tenuto 3s: riavvio");
-        if (telegramBot.isEnabled()) {
-          telegramBot.sendNotification("🔄 Riavvio manuale richiesto via pulsante GPIO13.");
-          telegramBot.waitForOutbox(8000);
-        }
-        ESP.restart();
-        resetHandled = true;
-      }
-    } else if (!resetPressed) {
-      resetHandled = false;
+  // La lettura e l'arresto avvengono in stopButtonTask (indipendente da loop(),
+  // che durante una melodia puo' restare occupato). Qui solo notifiche e riavvio.
+  if (stopButtonEvent) {
+    stopButtonEvent = false;
+    bellController.emergencyStop();   // di nuovo, nel caso update() abbia avviato un colpo nel frattempo
+    Serial.printf("[STOP] Pulsante GPIO13: arresto immediato (pressione n. %lu)\n", (unsigned long)stopButtonPresses);
+    if (stopButtonStoppedMelody.length() && telegramBot.isEnabled()) {
+      telegramBot.sendNotification("⏹ Melodia \"" + stopButtonStoppedMelody + "\" fermata con il pulsante.");
     }
-
-    lastResetState = !resetPressed;
+    stopButtonStoppedMelody = "";
+  }
+  if (stopButtonRestart) {
+    stopButtonRestart = false;
+    Serial.println("[RESET] Pulsante GPIO13 tenuto 3s: riavvio");
+    if (telegramBot.isEnabled()) {
+      telegramBot.sendNotification("🔄 Riavvio manuale richiesto via pulsante STOP.");
+      telegramBot.waitForOutbox(8000);
+    }
+    ESP.restart();
   }
 
   // Gestione pulsante CONFIG (GPIO0):
@@ -2037,6 +2070,10 @@ static String buildStatusJson() {
     bootEpoch = (uint32_t)rtc.now().unixtime() - (millis() / 1000);
   }
   if (bootEpoch > 0) doc["bootEpoch"] = bootEpoch;
+  // Diagnostica pulsante STOP: stato attuale e pressioni dall'avvio
+  doc["stopButtonDown"] = (bool)stopButtonDown;
+  doc["stopButtonPresses"] = (uint32_t)stopButtonPresses;
+  doc["stopButtonPinLevel"] = digitalRead(RESET_BUTTON_PIN);  // 1 = rilasciato, 0 = premuto (verso G)
 
   String json;
   serializeJson(doc, json);

@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Registro campane</title>
+<link rel="icon" href="/avanzate/favicon.svg">
+<style>
+@font-face{font-family:"Barlow";font-weight:500;font-display:swap;src:url(/fonts/Barlow-Medium.woff2) format("woff2")}
+@font-face{font-family:"Barlow";font-weight:600;font-display:swap;src:url(/fonts/Barlow-SemiBold.woff2) format("woff2")}
+@font-face{font-family:"Barlow";font-weight:700;font-display:swap;src:url(/fonts/Barlow-Bold.woff2) format("woff2")}
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(/fonts/BarlowCondensed-Bold.woff2) format("woff2")}
+:root{
+  --bg:#110F0D; --card:#1E1A16; --card2:#29241F; --line:#3A332B;
+  --text:#F7F1E6; --muted:#D3C9B8; --dim:#A99F8E;
+  --brass:#E3AE4A; --brassdk:#1A1409; --green:#5FD27A; --red:#E0574B; --warn:#F0B23E; --blue:#7FB2F0;
+  --cond:"Barlow Condensed","Barlow","Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);
+  font-family:"Barlow","Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;font-weight:500;-webkit-text-size-adjust:100%}
+a{color:var(--brass)}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+button:focus-visible,a:focus-visible{outline:3px solid var(--brass);outline-offset:2px}
+.wrap{max-width:1100px;margin:0 auto;padding:0 20px 40px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 0;border-bottom:1px solid var(--line);margin-bottom:18px}
+h1{margin:0;font-family:var(--cond);font-size:28px;letter-spacing:.06em;text-transform:uppercase;color:var(--brass)}
+.back{height:40px;padding:0 14px;border-radius:10px;display:inline-flex;align-items:center;gap:8px;text-decoration:none;
+  font-weight:700;border:1.5px solid var(--brass);white-space:nowrap}
+h2{font-family:var(--cond);font-size:22px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:26px 0 10px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.card .k{font-size:14px;color:var(--dim);font-weight:600}
+.card .v{font-family:var(--cond);font-size:30px;font-weight:700;margin-top:2px;line-height:1.1}
+.card .s{font-size:14px;color:var(--muted);margin-top:2px}
+.ok{color:var(--green)} .bad{color:var(--red)} .warn{color:var(--warn)}
+.counts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:6px}
+.counts div{text-align:center} .counts b{display:block;font-family:var(--cond);font-size:28px}
+.counts span{font-size:13px;color:var(--dim)}
+.seg{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px;flex-wrap:wrap}
+.seg button{padding:7px 12px;border-radius:8px;font-weight:600;color:var(--muted);font-size:15px}
+.seg button.on{background:var(--brass);color:var(--brassdk)}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-top:10px}
+.chart{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.chart .t{display:flex;justify-content:space-between;font-weight:600;color:var(--muted);font-size:15px}
+.chart .t b{color:var(--text);font-family:var(--cond);font-size:20px}
+.chart svg{width:100%;height:120px;display:block;margin-top:6px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+ul.ev{list-style:none;margin:10px 0 0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+ul.ev li{display:grid;grid-template-columns:118px 1fr;gap:4px 14px;padding:10px 16px;border-top:1px solid var(--line)}
+ul.ev li:first-child{border-top:0}
+ul.ev li.day{display:block;background:var(--card2);color:var(--brass);font-weight:700;font-size:14px;letter-spacing:.04em;text-transform:uppercase;padding:7px 16px}
+.when{font-variant-numeric:tabular-nums;color:var(--dim);font-weight:600}
+.what{min-width:0}
+.tag{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:6px;padding:1px 7px;margin-right:8px;vertical-align:1px;background:var(--card2);color:var(--muted)}
+.t-melodia{color:var(--brass)} .t-comando{color:var(--blue)} .t-errore,.t-riavvio,.t-avviso{color:var(--red)}
+.t-pulsante{color:var(--warn)} .t-rete{color:#B9A6E8} .t-sistema,.t-info{color:var(--green)}
+.who{display:block;font-size:13px;color:var(--dim);margin-top:2px;overflow-wrap:anywhere}
+.more{display:block;margin:12px auto 0;padding:10px 20px;border-radius:10px;border:1.5px solid var(--line);font-weight:700;color:var(--muted)}
+.empty{padding:20px;color:var(--dim);text-align:center}
+.err{background:#3a1512;border:1px solid var(--red);border-radius:10px;padding:10px 14px;margin-bottom:14px;display:none}
+@media (max-width:560px){
+  .wrap{padding:0 14px 30px}
+  h1{font-size:22px}
+  ul.ev li{grid-template-columns:1fr;padding:9px 14px}
+  .back{height:36px;padding:0 10px;font-size:14px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Registro campane</h1>
+    <a class="back" href="/">&larr; Pannello</a>
+  </header>
+  <div class="err" id="err">Il registro non risponde. Riprovo tra poco.</div>
+
+  <div class="cards">
+    <div class="card"><div class="k">Centralina</div><div class="v" id="cStato">…</div><div class="s" id="cStatoS"></div></div>
+    <div class="card"><div class="k">Collegamento</div><div class="v" id="cVia">…</div><div class="s" id="cViaS"></div></div>
+    <div class="card"><div class="k">Avvisi Telegram</div><div class="v" id="cTg">…</div><div class="s" id="cTgS"></div></div>
+    <div class="card"><div class="k" id="cntTitle">Oggi</div>
+      <div class="counts"><div><b id="nMel">–</b><span>melodie</span></div><div><b id="nCmd">–</b><span>comandi</span></div><div><b id="nErr">–</b><span>problemi</span></div></div>
+    </div>
+  </div>
+
+  <div class="bar" style="margin-top:26px">
+    <h2 style="margin:0">Andamento</h2>
+    <div class="seg" id="segOre">
+      <button data-ore="24" class="on">24 ore</button><button data-ore="168">7 giorni</button><button data-ore="720">30 giorni</button>
+    </div>
+  </div>
+  <div class="charts">
+    <div class="chart"><div class="t"><span>Temperatura centralina</span><b id="lTemp">–</b></div><svg id="gTemp" viewBox="0 0 300 120" preserveAspectRatio="none"></svg></div>
+    <div class="chart"><div class="t"><span>Segnale Wi-Fi centralina</span><b id="lRssi">–</b></div><svg id="gRssi" viewBox="0 0 300 120" preserveAspectRatio="none"></svg></div>
+    <div class="chart"><div class="t"><span>Centralina raggiungibile</span><b id="lUp">–</b></div><svg id="gUp" viewBox="0 0 300 120" preserveAspectRatio="none"></svg></div>
+  </div>
+
+  <div class="bar" style="margin-top:26px">
+    <h2 style="margin:0">Eventi</h2>
+    <div class="seg" id="segTipo">
+      <button data-tipo="" class="on">Tutti</button><button data-tipo="melodia">Melodie</button><button data-tipo="comando">Comandi</button><button data-tipo="pulsante">Pulsante</button><button data-tipo="errore">Problemi</button><button data-tipo="rete">Rete</button>
+    </div>
+  </div>
+  <ul class="ev" id="ev"><li class="empty">Caricamento…</li></ul>
+  <button class="more" id="more" hidden>Carica eventi precedenti</button>
+</div>
+
+<script>
+"use strict";
+var API = "/registro/api/";
+var tipo = "", ore = 24, eventi = [], finiti = false;
+var NOMI = {melodia:"Melodia",comando:"Comando",pulsante:"Pulsante",errore:"Problema",riavvio:"Riavvio",avviso:"Avviso",rete:"Rete",sistema:"Sistema",info:"Info",impostazione:"Impostazione"};
+var GIORNI = ["domenica","lunedì","martedì","mercoledì","giovedì","venerdì","sabato"];
+var MESI = ["gennaio","febbraio","marzo","aprile","maggio","giugno","luglio","agosto","settembre","ottobre","novembre","dicembre"];
+
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s == null ? "" : s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function pad(n){return (n<10?"0":"")+n}
+function giorno(d){
+  var oggi = new Date(); oggi.setHours(0,0,0,0);
+  var x = new Date(d); x.setHours(0,0,0,0);
+  var diff = Math.round((oggi - x)/86400000);
+  if (diff === 0) return "Oggi";
+  if (diff === 1) return "Ieri";
+  return GIORNI[x.getDay()]+" "+x.getDate()+" "+MESI[x.getMonth()]+(x.getFullYear()!==oggi.getFullYear()?" "+x.getFullYear():"");
+}
+function fra(sec){
+  if (sec < 90) return Math.round(sec)+" s";
+  if (sec < 5400) return Math.round(sec/60)+" min";
+  return Math.round(sec/3600)+" h";
+}
+function get(path){
+  return fetch(API+path,{cache:"no-store"}).then(function(r){ if(!r.ok) throw new Error(r.status); return r.json(); });
+}
+
+function caricaRiepilogo(){
+  return get("riepilogo").then(function(r){
+    $("err").style.display = "none";
+    var s = r.stato || {};
+    if (s.raggiungibile) { $("cStato").textContent = "In linea"; $("cStato").className = "v ok"; $("cStatoS").textContent = "risponde regolarmente"; }
+    else if (s.fermaDa) { $("cStato").textContent = "Non risponde"; $("cStato").className = "v bad"; $("cStatoS").textContent = "da "+fra(Date.now()/1000 - s.fermaDa); }
+    else { $("cStato").textContent = "In verifica"; $("cStato").className = "v warn"; $("cStatoS").textContent = ""; }
+    if (s.via === "cavo") { $("cVia").textContent = "Cavo seriale"; $("cVia").className = "v ok"; $("cViaS").textContent = "collegamento principale"; }
+    else if (s.via === "wifi") { $("cVia").textContent = "Wi-Fi"; $("cVia").className = "v warn"; $("cViaS").textContent = "il cavo non risponde: riserva attiva"; }
+    else { $("cVia").textContent = "–"; $("cVia").className = "v"; $("cViaS").textContent = ""; }
+    $("cTg").textContent = s.telegram ? "Attivi" : "Non configurati";
+    $("cTg").className = "v " + (s.telegram ? "ok" : "warn");
+    $("cTgS").textContent = s.telegram ? "se la centralina si ferma ti avviso" : "manca il token o la lista utenti";
+    var o = r.oggi || {};
+    $("nMel").textContent = o.melodie; $("nCmd").textContent = o.comandi; $("nErr").textContent = o.errori;
+    $("nErr").className = o.errori ? "bad" : "";
+  }).catch(function(){ $("err").style.display = "block"; });
+}
+
+function grafico(svg, punti, min, max, colore, gradini){
+  // punti: [[ts, valore|null], ...]
+  var W = 300, H = 120, P = 6;
+  var t0 = Date.now()/1000 - ore*3600, t1 = Date.now()/1000;
+  function x(t){ return ((t - t0)/(t1 - t0))*W }
+  function y(v){ return H - P - ((v - min)/(max - min))*(H - 2*P) }
+  var out = "";
+  for (var g = 0; g <= 2; g++) { var gy = P + g*(H-2*P)/2; out += '<line x1="0" x2="300" y1="'+gy+'" y2="'+gy+'" stroke="#3A332B" stroke-width="1" vector-effect="non-scaling-stroke"/>'; }
+  var d = "", aperto = false, prevT = null;
+  punti.forEach(function(p){
+    if (p[1] == null || (prevT !== null && p[0] - prevT > 1200)) { aperto = false; }
+    if (p[1] != null) {
+      var v = Math.max(min, Math.min(max, p[1]));
+      if (gradini && aperto) d += "H"+x(p[0]).toFixed(1)+"V"+y(v).toFixed(1);
+      else d += (aperto ? "L" : "M")+x(p[0]).toFixed(1)+","+y(v).toFixed(1);
+      aperto = true;
+    }
+    prevT = p[0];
+  });
+  if (d) out += '<path d="'+d+'" fill="none" stroke="'+colore+'" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>';
+  else out += '<text x="150" y="64" text-anchor="middle" fill="#A99F8E" font-size="14">Nessun dato ancora</text>';
+  svg.innerHTML = out;
+}
+
+function caricaMisure(){
+  return get("misure?ore="+ore).then(function(r){
+    var m = r.misure || [];
+    var temp = m.map(function(x){return [x.ts, x.temp]}), rssi = m.map(function(x){return [x.ts, x.rssi]}), up = m.map(function(x){return [x.ts, x.ok]});
+    var tv = m.filter(function(x){return x.temp != null}).map(function(x){return x.temp});
+    var tmin = Math.min.apply(null, tv.concat([30])), tmax = Math.max.apply(null, tv.concat([60]));
+    grafico($("gTemp"), temp, Math.floor(tmin/5)*5, Math.ceil(tmax/5)*5, "#E3AE4A");
+    grafico($("gRssi"), rssi, -95, -40, "#7FB2F0");
+    grafico($("gUp"), up, 0, 1, "#5FD27A", true);
+    var ult = m.length ? m[m.length-1] : null;
+    $("lTemp").textContent = ult && ult.temp != null ? Math.round(ult.temp)+" °C" : "–";
+    $("lRssi").textContent = ult && ult.rssi != null ? ult.rssi+" dBm" : "–";
+    var tot = m.length, buoni = m.filter(function(x){return x.ok}).length;
+    $("lUp").textContent = tot ? Math.round(100*buoni/tot)+" %" : "–";
+  }).catch(function(){});
+}
+
+function disegnaEventi(){
+  var ul = $("ev");
+  if (!eventi.length) { ul.innerHTML = '<li class="empty">Nessun evento registrato.</li>'; return; }
+  var html = "", ultimoGiorno = "";
+  eventi.forEach(function(e){
+    var d = new Date(e.ts*1000), g = giorno(d);
+    if (g !== ultimoGiorno) { html += '<li class="day">'+esc(g)+'</li>'; ultimoGiorno = g; }
+    html += '<li><span class="when">'+pad(d.getHours())+":"+pad(d.getMinutes())+":"+pad(d.getSeconds())+'</span>'+
+      '<span class="what"><span class="tag t-'+esc(e.tipo)+'">'+esc(NOMI[e.tipo]||e.tipo)+'</span>'+esc(e.testo)+
+      (e.origine ? '<span class="who">'+esc(e.origine)+'</span>' : '')+'</span></li>';
+  });
+  ul.innerHTML = html;
+}
+
+function caricaEventi(append){
+  var q = "eventi?limit=150" + (tipo ? "&tipo="+encodeURIComponent(tipo) : "");
+  if (append && eventi.length) q += "&prima="+eventi[eventi.length-1].ts;
+  return get(q).then(function(r){
+    var nuovi = r.eventi || [];
+    if (tipo === "errore") {
+      // "Problemi" comprende anche riavvii e avvisi
+      return Promise.all([get("eventi?limit=150&tipo=riavvio"), get("eventi?limit=150&tipo=avviso")]).then(function(x){
+        nuovi = nuovi.concat(x[0].eventi||[], x[1].eventi||[]).sort(function(a,b){return b.ts-a.ts||b.id-a.id});
+        return nuovi;
+      });
+    }
+    return nuovi;
+  }).then(function(nuovi){
+    eventi = append ? eventi.concat(nuovi) : nuovi;
+    finiti = nuovi.length < 150;
+    $("more").hidden = finiti;
+    disegnaEventi();
+  }).catch(function(){ $("err").style.display = "block"; });
+}
+
+function seg(id, attr, cb){
+  $(id).addEventListener("click", function(ev){
+    var b = ev.target.closest("button"); if (!b) return;
+    [].forEach.call($(id).children, function(x){ x.classList.toggle("on", x === b) });
+    cb(b.getAttribute(attr));
+  });
+}
+seg("segTipo", "data-tipo", function(v){ tipo = v; caricaEventi(false); });
+seg("segOre", "data-ore", function(v){ ore = +v; caricaMisure(); });
+$("more").addEventListener("click", function(){ caricaEventi(true); });
+
+caricaRiepilogo(); caricaMisure(); caricaEventi(false);
+setInterval(function(){ caricaRiepilogo(); if (!document.hidden && window.scrollY < 200) caricaEventi(false); }, 15000);
+setInterval(caricaMisure, 300000);
+</script>
+</body>
+</html>
