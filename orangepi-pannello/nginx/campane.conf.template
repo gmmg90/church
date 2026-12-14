@@ -52,6 +52,19 @@ server {
     location ^~ /fonts/ {
         add_header Cache-Control "public, max-age=2592000";
     }
+    # App installabile sul telefono (PWA): manifest, service worker, icone
+    location = /manifest.webmanifest {
+        default_type application/manifest+json;
+        add_header Cache-Control "no-cache";
+    }
+    location = /sw.js {
+        default_type application/javascript;
+        add_header Cache-Control "no-cache";
+        add_header Service-Worker-Allowed "/";
+    }
+    location ^~ /icons/ {
+        add_header Cache-Control "public, max-age=604800";
+    }
 
     # Comandi di arresto e accensione/spegnimento: ripeterli e' sicuro,
     # quindi nginx li ripete anche se sono POST.

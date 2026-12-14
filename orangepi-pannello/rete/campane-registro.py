@@ -9,11 +9,15 @@
 # - Riceve dal ponte i COMANDI arrivati dal pannello/web (chi e cosa).
 # - Se la centralina non risponde per qualche minuto avvisa su Telegram, e di
 #   nuovo quando torna.
-# - Espone su 127.0.0.1:8091 le API lette dalla pagina /registro/.
+# - Controlla anche l'Orange Pi: carico, memoria, SD, segnale Wi-Fi; riporta nel
+#   registro le cadute del suo Wi-Fi (dal log del watchdog) e si accorge se al
+#   riavvio precedente si era spento all'improvviso (corrente o blocco).
+# - Espone su 127.0.0.1:8091 le API lette dalla pagina /registro/ e dal pannello,
+#   compresi i log di sistema (in sola lettura) per capire i problemi da remoto.
 #
 # Scrive poco (eventi rari + una misura ogni 5 min) per non consumare la SD.
 # Compatibile con Python 3.5 (Ubuntu 16.04): niente f-string.
-import json, os, sqlite3, sys, threading, time, urllib.parse, urllib.request
+import json, os, re, signal, sqlite3, subprocess, sys, threading, time, urllib.parse, urllib.request
 import http.client
 import socketserver
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -56,6 +60,9 @@ def db_open():
             ts INTEGER PRIMARY KEY, temp REAL, rssi INTEGER,
             via TEXT, ok INTEGER, uptime INTEGER);
         CREATE TABLE IF NOT EXISTS impostazioni(chiave TEXT PRIMARY KEY, valore TEXT);
+        CREATE TABLE IF NOT EXISTS pi(
+            ts INTEGER PRIMARY KEY, carico REAL, ram_libera INTEGER, sd_libera INTEGER,
+            wifi INTEGER, temp REAL, uptime INTEGER);
     """)
     return c
 
@@ -95,6 +102,7 @@ def pulizia():
     with db_lock:
         db.execute("DELETE FROM eventi WHERE ts < ?", (now - KEEP_EVENTS_DAYS * 86400,))
         db.execute("DELETE FROM misure WHERE ts < ?", (now - KEEP_SAMPLES_DAYS * 86400,))
+        db.execute("DELETE FROM pi WHERE ts < ?", (now - KEEP_SAMPLES_DAYS * 86400,))
         db.commit()
 
 
@@ -174,6 +182,181 @@ def durata(sec):
     return "%d h %02d min" % (sec // 3600, (sec % 3600) // 60)
 
 
+# ---------------------------------------------------------------- Orange Pi
+WD_LOG = "/root/wifi-watchdog.log"
+
+
+def leggi(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return default
+
+
+def stato_pi():
+    """Fotografia dell'Orange Pi (nessuna scrittura su SD)."""
+    out = {}
+    try:
+        out["carico"] = float(leggi("/proc/loadavg", "0").split()[0])
+    except ValueError:
+        out["carico"] = None
+    mem = {}
+    for line in leggi("/proc/meminfo").splitlines():
+        parts = line.split()
+        if len(parts) >= 2:
+            mem[parts[0].rstrip(":")] = int(parts[1])
+    out["ram_totale"] = mem.get("MemTotal", 0) // 1024
+    out["ram_libera"] = mem.get("MemAvailable", mem.get("MemFree", 0)) // 1024
+    try:
+        st = os.statvfs("/")
+        out["sd_libera"] = st.f_bavail * st.f_frsize // (1024 * 1024)
+        out["sd_totale"] = st.f_blocks * st.f_frsize // (1024 * 1024)
+    except OSError:
+        out["sd_libera"] = out["sd_totale"] = None
+    out["wifi"] = None
+    for line in leggi("/proc/net/wireless").splitlines()[2:]:
+        parts = line.split()
+        if len(parts) >= 4:
+            try:
+                out["wifi"] = int(float(parts[3].rstrip(".")))
+            except ValueError:
+                pass
+    temp = None
+    for z in ("/sys/class/thermal/thermal_zone0/temp", "/sys/class/thermal/thermal_zone1/temp"):
+        v = leggi(z).strip()
+        if v.lstrip("-").isdigit():
+            temp = int(v) / (1000.0 if abs(int(v)) > 1000 else 1.0)
+            break
+    out["temp"] = temp
+    try:
+        out["uptime"] = int(float(leggi("/proc/uptime", "0").split()[0]))
+    except ValueError:
+        out["uptime"] = None
+    rete = comando(["ip", "-4", "-o", "addr", "show", "wlan0"], 5)
+    m = re.search(r"inet (\S+)", rete)
+    out["ip"] = m.group(1).split("/")[0] if m else None
+    out["rete"] = None
+    for line in comando(["timeout", "-s", "KILL", "8", "nmcli", "-t", "-f", "NAME,DEVICE", "con", "show", "--active"], 10).splitlines():
+        if line.endswith(":wlan0"):
+            out["rete"] = line[:-len(":wlan0")].replace("\\:", ":")
+    return out
+
+
+def misura_pi():
+    s = stato_pi()
+    with db_lock:
+        db.execute("INSERT OR REPLACE INTO pi(ts,carico,ram_libera,sd_libera,wifi,temp,uptime) VALUES(?,?,?,?,?,?,?)",
+                   (int(time.time()), s["carico"], s["ram_libera"], s["sd_libera"], s["wifi"], s["temp"], s["uptime"]))
+        db.commit()
+    return s
+
+
+TOKEN_RE = re.compile(r"(bot)?\d{6,12}:[A-Za-z0-9_-]{25,}")
+
+
+def comando(args, timeout=10):
+    """Esegue un comando di sola lettura e restituisce il testo (mai i token)."""
+    try:
+        r = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+        txt = r.stdout.decode("utf-8", "replace")
+    except Exception as ex:
+        txt = "(non disponibile: %s)" % type(ex).__name__
+    return TOKEN_RE.sub("[nascosto]", txt)
+
+
+def coda_file(path, n):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 200 * n))
+            righe_ = f.read().decode("utf-8", "replace").splitlines()
+        return "\n".join(righe_[-n:])
+    except OSError:
+        return "(file non trovato)"
+
+
+# Fonti dei log consultabili da remoto (solo lettura, elenco fisso)
+FONTI_LOG = {
+    "campane": ("Servizi campane", lambda n: comando(["journalctl", "--no-pager", "-o", "short", "-n", str(n),
+                                                      "-u", "campane-seriale", "-u", "campane-registro",
+                                                      "-u", "campane-wifi-watchdog"])),
+    "wifi": ("Wi-Fi Orange Pi", lambda n: coda_file(WD_LOG, n)),
+    "problemi": ("Avvisi ed errori di sistema", lambda n: comando(["journalctl", "--no-pager", "-o", "short", "-p", "warning", "-n", str(n)])),
+    "avvii": ("Accensioni dell'Orange Pi", lambda n: comando(["journalctl", "--no-pager", "--list-boots"])),
+    "precedente": ("Ultimi messaggi prima dell'ultimo spegnimento", lambda n: comando(["journalctl", "--no-pager", "-o", "short", "-b", "-1", "-n", str(n)])),
+    "tunnel": ("Accesso remoto (Cloudflare)", lambda n: comando(["journalctl", "--no-pager", "-o", "short", "-n", str(n), "-u", "cloudflared"])),
+    "web": ("Errori del server web", lambda n: coda_file("/var/log/nginx/error.log", n)),
+}
+
+
+class SeguiWatchdog:
+    """Riporta nel registro le righe importanti del log del watchdog Wi-Fi."""
+    def __init__(self):
+        try:
+            self.pos = os.path.getsize(WD_LOG)
+        except OSError:
+            self.pos = 0
+
+    def giro(self):
+        try:
+            size = os.path.getsize(WD_LOG)
+        except OSError:
+            return
+        if size < self.pos:
+            self.pos = 0
+        if size == self.pos:
+            return
+        with open(WD_LOG, "rb") as f:
+            f.seek(self.pos)
+            nuovo = f.read().decode("utf-8", "replace")
+            self.pos = f.tell()
+        for line in nuovo.splitlines():
+            m = re.match(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (.*)", line)
+            if not m:
+                continue
+            testo = m.group(2)
+            try:
+                ts = time.mktime(time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
+            except ValueError:
+                ts = None
+            if testo.startswith("rete assente"):
+                if "tentativo 1)" in testo or "tentativo" not in testo:
+                    evento("rete", "Orange Pi: Wi-Fi perso, provo a ricollegarmi", ts=ts)
+            elif testo.startswith("collegato a"):
+                evento("rete", "Orange Pi: Wi-Fi ricollegato (%s)" % testo[len("collegato a "):].split(":")[0], ts=ts)
+            elif testo.startswith("ricarico driver"):
+                evento("errore", "Orange Pi: chip Wi-Fi bloccato, riavvio il driver", ts=ts)
+
+
+def controlla_avvio_precedente(up):
+    """Capisce se l'Orange Pi (o il servizio) si era fermato in modo ordinato."""
+    pulito = imp_get("chiuso_bene", "1") == "1"
+    battito = int(imp_get("battito", "0") or 0)
+    imp_set("chiuso_bene", "0")
+    quando = time.strftime("%d/%m alle %H:%M", time.localtime(battito)) if battito else "?"
+    if up < 300:
+        if pulito:
+            evento("sistema", "Orange Pi acceso (spento o riavviato normalmente)")
+        else:
+            evento("errore", "Orange Pi spento all'improvviso (mancanza di corrente o blocco). "
+                             "Ultimo segno di vita: %s" % quando)
+            telegram_async("⚠️ Campane: l'Orange Pi si e' spento all'improvviso (ultimo segno di vita %s) "
+                           "ed e' ripartito. Se succede spesso controlla l'alimentatore." % quando)
+    else:
+        evento("sistema", "Registro avviato" if pulito else "Registro ripartito dopo un arresto imprevisto")
+
+
+def chiusura(signum, frame):
+    try:
+        imp_set("chiuso_bene", "1")
+        imp_set("battito", str(int(time.time())))
+        evento("sistema", "Registro fermato (spegnimento o riavvio ordinato)")
+    finally:
+        os._exit(0)
+
+
 class Sorvegliante:
     def __init__(self):
         self.prev = None            # ultimo stato letto
@@ -205,6 +388,15 @@ class Sorvegliante:
                 misura(st.get("esp32Temperature"), st.get("rssi"), via, True, int(st.get("uptimeMs", 0) / 1000))
             else:
                 misura(None, None, "", False, None)
+            try:
+                misura_pi()
+                imp_set("battito", str(int(now)))
+            except Exception as ex:
+                log("misura Orange Pi fallita:", ex)
+        try:
+            segui_wd.giro()
+        except Exception as ex:
+            log("lettura log Wi-Fi fallita:", ex)
         if now - self.last_chat_refresh >= 3600 and st:
             self.last_chat_refresh = now
             threading.Thread(target=aggiorna_chat, daemon=True).start()
@@ -333,6 +525,17 @@ class Handler(BaseHTTPRequestHandler):
             ore = min(int((q.get("ore") or ["24"])[0]), 24 * 120)
             rows = righe("SELECT ts,temp,rssi,via,ok,uptime FROM misure WHERE ts>=? ORDER BY ts", (int(time.time()) - ore * 3600,))
             return self._json({"misure": rows})
+        if p.endswith("/pi"):
+            ore = min(int((q.get("ore") or ["24"])[0]), 24 * 120)
+            storia = righe("SELECT ts,carico,ram_libera,sd_libera,wifi,temp,uptime FROM pi WHERE ts>=? ORDER BY ts",
+                           (int(time.time()) - ore * 3600,))
+            return self._json({"ora": stato_pi(), "storia": storia})
+        if p.endswith("/log"):
+            fonte = (q.get("fonte") or [""])[0]
+            n = max(10, min(int((q.get("righe") or ["150"])[0]), 1000))
+            if fonte not in FONTI_LOG:
+                return self._json({"fonti": [{"id": k, "nome": v[0]} for k, v in FONTI_LOG.items()]})
+            return self._json({"fonte": fonte, "nome": FONTI_LOG[fonte][0], "testo": FONTI_LOG[fonte][1](n)})
         if p.endswith("/riepilogo"):
             now = int(time.time())
             r = {}
@@ -372,6 +575,7 @@ class Server(socketserver.ThreadingMixIn, HTTPServer):
 
 
 sorvegliante = Sorvegliante()
+segui_wd = SeguiWatchdog()
 
 
 def ciclo():
@@ -394,7 +598,9 @@ if __name__ == "__main__":
         up = float(open("/proc/uptime").read().split()[0])
     except OSError:
         up = 9999
-    evento("sistema", "Orange Pi acceso da poco: registro avviato" if up < 300 else "Registro avviato")
+    controlla_avvio_precedente(up)
+    signal.signal(signal.SIGTERM, chiusura)
+    signal.signal(signal.SIGINT, chiusura)
     aggiorna_chat()
     threading.Thread(target=ciclo, daemon=True).start()
     log("registro su 127.0.0.1:%d, database %s" % (PORT, DB_PATH))

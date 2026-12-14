@@ -34,8 +34,12 @@ if [ "$KIOSK" = "yes" ]; then
 fi
 
 echo "==> 3/6  Copio il pannello in /opt/campane"
-mkdir -p /opt/campane/panel
-install -m 644 "$DIR/panel/index.html" /opt/campane/panel/index.html
+mkdir -p /opt/campane/panel/icons /opt/campane/panel/fonts
+for f in index.html manifest.webmanifest sw.js; do
+  install -m 644 "$DIR/panel/$f" "/opt/campane/panel/$f"
+done
+install -m 644 "$DIR"/panel/icons/*.png /opt/campane/panel/icons/
+install -m 644 "$DIR"/panel/fonts/*.woff2 /opt/campane/panel/fonts/
 install -m 755 "$DIR/kiosk/start-kiosk.sh" /opt/campane/start-kiosk.sh
 
 echo "==> 3b    Collegamento via cavo, controllo Wi-Fi e registro storico"
@@ -49,6 +53,12 @@ for u in campane-seriale.service campane-registro.service campane-wifi-watchdog.
 done
 systemctl daemon-reload
 systemctl enable --now campane-seriale.service campane-registro.service campane-wifi-watchdog.service
+
+echo "==> 3c    Log di sistema salvati sulla SD (consultabili da remoto)"
+mkdir -p /etc/systemd/journald.conf.d /var/log/journal
+install -m 644 "$DIR/rete/journald-campane.conf" /etc/systemd/journald.conf.d/campane.conf
+systemd-tmpfiles --create --prefix /var/log/journal
+systemctl restart systemd-journald
 
 echo "==> 4/6  Configuro nginx"
 AUTH="$(printf '%s:%s' "$ESP_USER" "$ESP_PASS" | base64 -w0)"
