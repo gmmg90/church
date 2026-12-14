@@ -52,6 +52,21 @@ bool manualTimeValid = false;
 
 // Modalità AP di backup
 bool apMode = false;
+uint32_t restartAtMs = 0;   // se diverso da 0: riavvio programmato (vedi loop)
+
+// Legge la rete Wi-Fi salvata (/wifi_config.json). true se ci sono SSID e password.
+bool readSavedWiFi(String &ssid, String &pass) {
+  if (!SPIFFS.exists("/wifi_config.json")) return false;
+  fs::File f = SPIFFS.open("/wifi_config.json", "r");
+  if (!f) return false;
+  StaticJsonDocument<256> doc;
+  DeserializationError err = deserializeJson(doc, f);
+  f.close();
+  if (err) return false;
+  ssid = doc["ssid"] | "";
+  pass = doc["password"] | "";
+  return ssid.length() > 0 && pass.length() > 0;
+}
 const char* AP_SSID = "ChurchBells-Config";
 const char* AP_PASSWORD = "campanile123";
 
@@ -1061,15 +1076,50 @@ void loop() {
   // Aggiorna controller campane (non bloccante)
   bellController.update();
 
+  // Riavvio richiesto da una pagina (es. nuova rete Wi-Fi): fatto qui e non dentro la
+  // richiesta, cosi' la risposta arriva (anche via cavo) prima del riavvio.
+  if (restartAtMs && (int32_t)(millis() - restartAtMs) >= 0) {
+    Serial.println("[SYS] Riavvio programmato");
+    delay(100);
+    ESP.restart();
+  }
+
   // === WIFI KEEPALIVE (v2.3.5+) - WiFiReconnectManager + RecoveryManager ===
   if (millis() - lastWiFiCheck >= Config::Network::WIFI_CHECK_INTERVAL_MS) {
     lastWiFiCheck = millis();
-    
+
     // Skip check se in AP recovery mode
     if (recoveryManager.isAPModeActive()) {
       return; // Non fare nulla se in modalità recovery
     }
-    
+
+    // Rete di configurazione aperta perche' all'avvio la rete salvata non c'era
+    // (es. router della chiesa acceso dopo la centralina, o trasloco): ogni 2 minuti
+    // riprova la rete salvata, solo se nessuno e' collegato alla rete di configurazione.
+    if (apMode) {
+      static uint32_t lastApRetry = 0;
+      static bool apRetrying = false;
+      if (apRetrying && WiFi.status() == WL_CONNECTED) {
+        apRetrying = false;
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_STA);
+        apMode = false;
+        systemStatus.wifiConnected = true;
+        recoveryManager.resetWiFiFailCount();
+        Serial.printf("[WiFi] Rete salvata trovata: IP %s, chiudo la rete di configurazione\n", WiFi.localIP().toString().c_str());
+        initSNTP(false);
+      } else if (WiFi.softAPgetStationNum() == 0 && millis() - lastApRetry >= 120000UL) {
+        lastApRetry = millis();
+        String ssid, pass;
+        if (readSavedWiFi(ssid, pass)) {
+          Serial.printf("[WiFi] Riprovo la rete salvata \"%s\" (rete di configurazione ancora aperta)\n", ssid.c_str());
+          WiFi.mode(WIFI_AP_STA);
+          WiFi.begin(ssid.c_str(), pass.c_str());
+          apRetrying = true;
+        }
+      }
+    }
+
     if (!apMode && !wifiManager.isConnected()) {
       systemStatus.wifiConnected = false;
 
@@ -2661,24 +2711,18 @@ void setupWebServer() {
     if (index + len < total) { return; }
     String jsonString = *body;
     delete body; request->_tempObject = nullptr;
-    Serial.print("JSON ricevuto: ");
-    Serial.println(jsonString);
-    
-    // Parse semplice senza ArduinoJson per evitare problemi
-    int ssidStart = jsonString.indexOf("\"ssid\":\"") + 8;
-    int ssidEnd = jsonString.indexOf("\"", ssidStart);
-    String newSSID = jsonString.substring(ssidStart, ssidEnd);
-    
-    int passwordStart = jsonString.indexOf("\"password\":\"") + 12;
-    int passwordEnd = jsonString.indexOf("\"", passwordStart);
-    String newPassword = jsonString.substring(passwordStart, passwordEnd);
-    
+    // (mai stampare il JSON: contiene la password)
+    StaticJsonDocument<384> in;
+    String newSSID, newPassword;
+    if (!deserializeJson(in, jsonString)) {
+      newSSID = in["ssid"] | "";
+      newPassword = in["password"] | "";
+    }
+    newSSID.trim();
     Serial.print("Nuovo SSID: ");
     Serial.println(newSSID);
-    Serial.print("Nuova Password: [NASCOSTA] (");
-    Serial.print(newPassword.length());
-    Serial.println(" caratteri)");
-    
+    Serial.printf("Nuova Password: [NASCOSTA] (%u caratteri)\n", (unsigned)newPassword.length());
+
     if (newSSID.length() > 0 && newPassword.length() > 0) {
       // Salva le credenziali su SPIFFS (ottimizzazione: StaticJsonDocument)
       StaticJsonDocument<512> doc;
@@ -2693,11 +2737,8 @@ void setupWebServer() {
       }
       
       request->send(200, "application/json", "{\"success\":true,\"message\":\"WiFi configurato, riavvio...\"}");
-      Serial.println("✓ Configurazione WiFi accettata, riavvio tra 2 secondi...");
-      
-      // Programma riavvio
-      delay(2000);
-      ESP.restart();
+      Serial.println("✓ Configurazione WiFi accettata, riavvio tra 3 secondi...");
+      restartAtMs = millis() + 3000;   // il riavvio lo fa loop(): la risposta parte prima
     } else {
       request->send(400, "application/json", "{\"success\":false,\"message\":\"SSID e password richiesti\"}");
       Serial.println("❌ SSID o password mancanti");

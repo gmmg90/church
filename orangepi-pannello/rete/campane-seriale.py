@@ -146,14 +146,17 @@ NOMI_COMANDI = {
     "/api/melody": "Modifica melodia",
     "/api/melodies": "Modifica melodie",
     "/api/restore": "Ripristino backup",
+    "/api/configure-wifi": "Cambio rete Wi-Fi della centralina",
 }
 
 
 def registra_comando(method, path, body, code, headers):
     """Annota nel registro (campane-registro) un comando arrivato dal pannello o dal web."""
+    if headers.get("X-Registro"):
+        return  # richiesta del registro stesso: l'evento lo scrive gia' lui
     p = path.split("?", 1)[0]
     testo = NOMI_COMANDI.get(p, "%s %s" % (method, p))
-    if body and p not in ("/api/restore",) and len(body) <= 200:
+    if body and p not in ("/api/restore", "/api/configure-wifi") and len(body) <= 200:
         try:
             d = json.loads(body.decode("utf-8", "replace"))
             extra = d.get("name") or d.get("melodyName")

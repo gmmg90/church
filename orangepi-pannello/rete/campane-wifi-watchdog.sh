@@ -23,15 +23,22 @@ while true; do
       EMPTY=$((EMPTY+1)); log "nessuna rete vista ($EMPTY)"
     else
       EMPTY=0
-      for c in CampaneSetup CampaneChurch "Casa Marazzotta" stayathome; do
-        if echo "$SEEN" | grep -qx "$c"; then
+      # tutte le reti salvate (anche quelle aggiunte dalla pagina Sistema),
+      # dalla priorita' piu' alta; il nome della connessione e' quello della rete
+      LIST=$($T 15 nmcli -t -f NAME,TYPE,AUTOCONNECT-PRIORITY con show 2>/dev/null \
+             | awk -F: '$2=="802-11-wireless"{print $3"\t"$1}' | sort -rn | cut -f2-)
+      while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        if echo "$SEEN" | grep -qxF "$c"; then
           if $T 60 nmcli -w 45 connection up id "$c" >> $LOG 2>&1; then
             log "collegato a $c: $(ip -4 -o addr show wlan0 | awk '{print $4}')"; FAILS=0; break
           else
             log "fallito $c"
           fi
         fi
-      done
+      done <<EOF
+$LIST
+EOF
     fi
     if [ $EMPTY -ge 2 ] || [ $FAILS -ge 6 ]; then
       log "ricarico driver rdawfmac"

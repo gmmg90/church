@@ -101,6 +101,15 @@ server {
 
     # Registro storico (servizio campane-registro): pagina e API in sola lettura
     location = /registro { return 301 /registro/; }
+    # Reti Wi-Fi (pagina Sistema -> Rete Wi-Fi): lettura e modifica. Le modifiche
+    # passano solo di qui; il resto del registro resta in sola lettura.
+    location ^~ /registro/api/wifi {
+        limit_except GET POST { deny all; }
+        client_max_body_size 4k;
+        proxy_pass http://127.0.0.1:8091;
+        proxy_read_timeout 60s;
+        add_header Cache-Control "no-store";
+    }
     location ^~ /registro/api/ {
         limit_except GET { deny all; }
         proxy_pass http://127.0.0.1:8091/;

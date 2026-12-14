@@ -357,6 +357,155 @@ def chiusura(signum, frame):
         os._exit(0)
 
 
+# ---------------------------------------------------------------- Wi-Fi dell'Orange Pi
+# Le reti si gestiscono dalla pagina Sistema -> Rete Wi-Fi (trasloco in chiesa,
+# cambio router o password). La rete di soccorso CampaneSetup non si puo' togliere.
+WIFI_PROTETTE = ("CampaneSetup",)
+WIFI_PRIORITA_NUOVA = 25          # sopra le reti di casa, sotto la rete di soccorso
+wifi_lock = threading.Lock()
+
+
+def nm(args, timeout=25):
+    try:
+        r = subprocess.run(["timeout", "-s", "KILL", str(timeout), "nmcli"] + args,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout + 5)
+        return r.returncode, r.stdout.decode("utf-8", "replace")
+    except Exception as ex:
+        return 1, type(ex).__name__
+
+
+def nm_split(line):
+    """Divide una riga di 'nmcli -t' (i due punti dentro i valori sono preceduti da una barra)."""
+    parts, cur, i = [], "", 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and i + 1 < len(line):
+            cur += line[i + 1]
+            i += 2
+            continue
+        if c == ":":
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += c
+        i += 1
+    parts.append(cur)
+    return parts
+
+
+def wifi_salvate():
+    _, out = nm(["-t", "-f", "NAME,TYPE,AUTOCONNECT-PRIORITY,DEVICE", "con", "show"])
+    res = []
+    for line in out.splitlines():
+        p = nm_split(line)
+        if len(p) >= 4 and p[1] == "802-11-wireless":
+            res.append({"nome": p[0], "priorita": int(p[2]) if p[2].lstrip("-").isdigit() else 0,
+                        "attiva": p[3] == "wlan0", "protetta": p[0] in WIFI_PROTETTE})
+    res.sort(key=lambda x: -x["priorita"])
+    return res
+
+
+def wifi_visibili(rescan=True):
+    if rescan:
+        nm(["dev", "wifi", "rescan"], 15)
+        time.sleep(4)
+    _, out = nm(["-t", "-f", "SSID,SIGNAL,SECURITY,ACTIVE", "dev", "wifi", "list"])
+    best = {}
+    for line in out.splitlines():
+        p = nm_split(line)
+        if len(p) < 4 or not p[0]:
+            continue
+        sig = int(p[1]) if p[1].isdigit() else 0
+        if p[0] not in best or sig > best[p[0]]["segnale"]:
+            best[p[0]] = {"ssid": p[0], "segnale": sig, "password": bool(p[2]) and p[2] != "--",
+                          "in_uso": p[3] == "yes"}
+    return sorted(best.values(), key=lambda x: -x["segnale"])
+
+
+def wifi_collega(nome, precedente):
+    """Passa alla rete scelta; se non riesce torna a quella di prima."""
+    time.sleep(3)                       # lascia partire la risposta alla pagina
+    with wifi_lock:
+        rc, out = nm(["-w", "40", "con", "up", "id", nome], 50)
+        if rc == 0:
+            evento("rete", "Orange Pi: collegato alla rete Wi-Fi %s" % nome)
+            return
+        evento("errore", "Orange Pi: collegamento a %s non riuscito (password sbagliata o rete lontana)" % nome)
+        if precedente:
+            nm(["-w", "40", "con", "up", "id", precedente], 50)
+
+
+def wifi_aggiungi(ssid, password, centralina, collega, origine):
+    ssid = (ssid or "").strip()
+    password = password or ""
+    if not (1 <= len(ssid.encode("utf-8")) <= 32):
+        return 400, {"errore": "Nome della rete non valido"}
+    if password and not (8 <= len(password) <= 63):
+        return 400, {"errore": "La password Wi-Fi deve avere da 8 a 63 caratteri"}
+    if centralina and not password:
+        return 400, {"errore": "La centralina si collega solo a reti con password"}
+    risultato = {"ok": True, "orangepi": False, "centralina": None}
+    with wifi_lock:
+        esistenti = [w["nome"] for w in wifi_salvate()]
+        if ssid not in esistenti:
+            rc, out = nm(["con", "add", "type", "wifi", "con-name", ssid, "ifname", "wlan0", "ssid", ssid])
+            if rc != 0:
+                return 500, {"errore": "Rete non salvata sull'Orange Pi: " + out.strip()[-200:]}
+        mod = ["con", "modify", "id", ssid, "connection.autoconnect", "yes",
+               "connection.autoconnect-priority", str(WIFI_PRIORITA_NUOVA) if ssid not in esistenti else
+               str(next((w["priorita"] for w in wifi_salvate() if w["nome"] == ssid), WIFI_PRIORITA_NUOVA))]
+        if password:
+            mod += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password]
+        rc, out = nm(mod)
+        if rc != 0:
+            return 500, {"errore": "Password non salvata sull'Orange Pi: " + TOKEN_RE.sub("", out.strip()[-200:])}
+        risultato["orangepi"] = True
+    evento("impostazione", "Orange Pi: salvata la rete Wi-Fi %s" % ssid, origine)
+
+    if centralina:
+        try:
+            body = json.dumps({"ssid": ssid, "password": password}).encode("utf-8")
+            c = http.client.HTTPConnection(BRIDGE[0], BRIDGE[1], timeout=25)
+            try:
+                c.request("POST", "/api/configure-wifi", body,
+                          {"Content-Type": "application/json", "Connection": "close", "X-Registro": "1"})
+                r = c.getresponse()
+                r.read()
+                risultato["centralina"] = r.status == 200
+            finally:
+                c.close()
+        except Exception as ex:
+            risultato["centralina"] = False
+            log("invio rete alla centralina fallito:", type(ex).__name__)
+        evento("impostazione" if risultato["centralina"] else "errore",
+               ("Centralina: impostata la rete Wi-Fi %s (si riavvia)" if risultato["centralina"]
+                else "Centralina: rete Wi-Fi %s NON impostata") % ssid, origine)
+
+    if collega:
+        attuale = next((w["nome"] for w in wifi_salvate() if w["attiva"]), None)
+        if attuale != ssid:
+            threading.Thread(target=wifi_collega, args=(ssid, attuale), daemon=True).start()
+            risultato["collego"] = True
+    return 200, risultato
+
+
+def wifi_rimuovi(nome, origine):
+    with wifi_lock:
+        salvate = wifi_salvate()
+        w = next((x for x in salvate if x["nome"] == nome), None)
+        if not w:
+            return 404, {"errore": "Rete non trovata"}
+        if w["protetta"]:
+            return 400, {"errore": "La rete di soccorso CampaneSetup non si puo' togliere"}
+        if w["attiva"]:
+            return 400, {"errore": "E' la rete in uso: collegati prima a un'altra"}
+        rc, out = nm(["con", "delete", "id", nome])
+        if rc != 0:
+            return 500, {"errore": out.strip()[-200:]}
+    evento("impostazione", "Orange Pi: tolta la rete Wi-Fi %s" % nome, origine)
+    return 200, {"ok": True}
+
+
 class Sorvegliante:
     def __init__(self):
         self.prev = None            # ultimo stato letto
@@ -536,6 +685,12 @@ class Handler(BaseHTTPRequestHandler):
             if fonte not in FONTI_LOG:
                 return self._json({"fonti": [{"id": k, "nome": v[0]} for k, v in FONTI_LOG.items()]})
             return self._json({"fonte": fonte, "nome": FONTI_LOG[fonte][0], "testo": FONTI_LOG[fonte][1](n)})
+        if p.endswith("/wifi/scansione"):
+            return self._json({"reti": wifi_visibili(True)})
+        if p.endswith("/wifi"):
+            st = stato_pi()
+            return self._json({"salvate": wifi_salvate(), "attuale": st.get("rete"), "ip": st.get("ip"),
+                               "segnale": st.get("wifi")})
         if p.endswith("/riepilogo"):
             now = int(time.time())
             r = {}
@@ -557,16 +712,32 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"errore": "non trovato"}, 404)
 
     def do_POST(self):
-        # usato dal ponte campane-seriale per registrare i comandi ricevuti
-        if self.client_address[0] != "127.0.0.1" or not self.path.rstrip("/").endswith("/comando"):
+        p = urllib.parse.urlparse(self.path).path.rstrip("/")
+        if self.client_address[0] != "127.0.0.1":
             return self._json({"errore": "non permesso"}, 403)
         n = int(self.headers.get("Content-Length") or 0)
+        if n > 4096:
+            return self._json({"errore": "richiesta troppo grande"}, 413)
         try:
-            d = json.loads(self.rfile.read(n).decode("utf-8", "replace"))
+            d = json.loads(self.rfile.read(n).decode("utf-8", "replace") or "{}")
+        except ValueError:
+            return self._json({"errore": "JSON non valido"}, 400)
+        # chi ha fatto la modifica (nginx passa la mail di Cloudflare o l'IP)
+        mail = self.headers.get("Cf-Access-Authenticated-User-Email") or ""
+        ip = self.headers.get("X-Real-IP") or ""
+        origine = ("web: " + mail) if mail else (("rete locale " + ip) if ip else "")
+        if p == "/comando":
+            # usato dal ponte campane-seriale per registrare i comandi ricevuti
             evento("comando", d.get("testo", "?"), d.get("origine", ""))
-            self._json({"ok": True})
-        except Exception as ex:
-            self._json({"errore": str(ex)}, 400)
+            return self._json({"ok": True})
+        if p.endswith("/wifi/aggiungi"):
+            code, r = wifi_aggiungi(d.get("ssid"), d.get("password"), bool(d.get("centralina")),
+                                    bool(d.get("collega")), origine)
+            return self._json(r, code)
+        if p.endswith("/wifi/rimuovi"):
+            code, r = wifi_rimuovi(d.get("nome", ""), origine)
+            return self._json(r, code)
+        self._json({"errore": "non trovato"}, 404)
 
 
 class Server(socketserver.ThreadingMixIn, HTTPServer):

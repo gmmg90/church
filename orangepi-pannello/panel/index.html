@@ -363,6 +363,9 @@ pre.log{margin:0;padding:12px 14px;max-height:52vh;overflow:auto;font:12px/1.45 
             <div class="card kv" id="sysPi"></div>
           </div>
         </div>
+        <div class="sec-t">Rete Wi-Fi <button id="wfAddTop">Aggiungi rete</button></div>
+        <div class="card kv" id="wfList"><div><span>Carico…</span><span></span></div></div>
+        <p class="muted" style="font-size:13px;margin:8px 4px 0">L'Orange Pi si collega da solo alla rete salvata con priorità più alta tra quelle che trova. Se non ne trova nessuna, accendi sul telefono un hotspot chiamato <b>CampaneSetup</b> (la password è nella guida).</p>
         <div class="sec-t">Azioni</div>
         <div class="acts">
           <a class="act prim" href="/avanzate/"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Gestione avanzata</a>
@@ -401,6 +404,23 @@ pre.log{margin:0;padding:12px 14px;max-height:52vh;overflow:auto;font:12px/1.45 
     <div class="field"><label for="edTime">Ora</label><input class="inp time" type="time" id="edTime" step="60" value="07:00"></div>
     <div class="field"><label>Melodia</label><div class="opts" id="edMel"></div></div>
     <div class="row-b"><button class="btn danger" id="edDel" style="flex:0 0 auto;width:54px" aria-label="Elimina"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button><button class="btn ghost" id="edNo">Annulla</button><button class="btn" id="edYes">Salva</button></div>
+  </div>
+</div>
+
+<!-- nuova rete Wi-Fi -->
+<div class="modal" id="mWifi" role="dialog" aria-modal="true" aria-labelledby="wfT">
+  <div class="sheet"><div class="grab"></div>
+    <h2 id="wfT">Aggiungi rete Wi-Fi</h2>
+    <p>Per il trasloco o un router nuovo. La rete attuale resta salvata.</p>
+    <div class="field"><label style="display:flex;justify-content:space-between;align-items:center">Reti vicine <button id="wfScan" style="color:var(--brass);font-size:13px;letter-spacing:0;text-transform:none">Cerca di nuovo</button></label>
+      <div class="opts" id="wfNear"><span class="muted">Cerco le reti…</span></div></div>
+    <div class="field"><label for="wfSsid">Nome della rete</label><input class="inp" id="wfSsid" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+    <div class="field"><label for="wfPass">Password</label>
+      <div style="position:relative"><input class="inp" id="wfPass" type="password" maxlength="63" autocomplete="new-password" autocapitalize="off" spellcheck="false" style="padding-right:90px">
+      <button id="wfShow" style="position:absolute;right:6px;top:6px;height:40px;padding:0 12px;border-radius:10px;color:var(--brass);font-weight:700">Mostra</button></div></div>
+    <div class="field"><button class="toggle-row" id="wfEsp"><span>Imposta la stessa rete anche sulla centralina<small style="display:block;font-size:13px;color:var(--muted);font-weight:600">si riavvia; il collegamento via cavo resta attivo</small></span><span class="sw on" id="wfEspSw"><i></i></span></button></div>
+    <div class="field"><button class="toggle-row" id="wfNow"><span>Collegati subito<small style="display:block;font-size:13px;color:var(--muted);font-weight:600">solo se la rete è qui vicino; se non riesce torna alla rete di prima</small></span><span class="sw" id="wfNowSw"><i></i></span></button></div>
+    <div class="row-b"><button class="btn ghost" id="wfNo">Annulla</button><button class="btn" id="wfYes">Salva</button></div>
   </div>
 </div>
 
@@ -897,6 +917,80 @@ function loadLog(){
   }).catch(function(e){ pre.textContent = 'Log non disponibile: ' + e.message; });
 }
 
+/* ---------------- reti Wi-Fi dell'Orange Pi ---------------- */
+var WF = {esp: true, now: false};
+function loadWifi(){
+  return api('/registro/api/wifi', {timeout: 20000}).then(function(j){
+    var el = $('wfList'), sal = (j && j.salvate) || [];
+    if(!sal.length){ el.innerHTML = kv('Reti salvate', 'nessuna', 'warn'); return; }
+    el.innerHTML = '';
+    sal.forEach(function(w){
+      var row = document.createElement('div');
+      var tag = w.attiva ? 'in uso' + (j.segnale != null ? ' · ' + rssiTxt(j.segnale) : '') : (w.protetta ? 'rete di soccorso' : 'salvata');
+      row.innerHTML = '<span style="color:var(--text);display:flex;align-items:center;gap:8px;min-width:0"><i class="dot ' + (w.attiva ? 'ok' : '') + '"></i><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+        esc(w.nome) + '</span></span><span style="color:var(--muted);font-size:14px">' + esc(tag) + '</span>';
+      if(!w.attiva && !w.protetta){
+        var b = document.createElement('button'); b.className = 'icon-btn'; b.style.cssText = 'width:36px;height:36px;margin-left:6px'; b.setAttribute('aria-label', 'Togli ' + w.nome);
+        b.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+        b.onclick = function(){
+          confirmBox('Togliere la rete ' + w.nome + '?', "L'Orange Pi non si collegherà più a questa rete.", 'Togli', true).then(function(ok){
+            if(!ok) return;
+            api('/registro/api/wifi/rimuovi', {method: 'POST', body: {nome: w.nome}}).then(function(){ toast('Rete tolta'); loadWifi(); })
+              .catch(function(e){ toast(e.message, true); });
+          });
+        };
+        row.lastChild.appendChild(b);
+      }
+      el.appendChild(row);
+    });
+  }).catch(function(e){ $('wfList').innerHTML = kv('Reti Wi-Fi', 'non disponibili (' + esc(e.message) + ')', 'warn'); });
+}
+function scanWifi(){
+  var box = $('wfNear'); box.innerHTML = '<span class="muted">Cerco le reti…</span>';
+  api('/registro/api/wifi/scansione', {timeout: 40000}).then(function(j){
+    var reti = (j && j.reti) || []; box.innerHTML = '';
+    if(!reti.length){ box.innerHTML = '<span class="muted">Nessuna rete trovata.</span>'; return; }
+    reti.slice(0, 12).forEach(function(r){
+      var b = document.createElement('button');
+      b.textContent = r.ssid + ' · ' + r.segnale + '%' + (r.in_uso ? ' (in uso)' : '');
+      b.onclick = function(){ $('wfSsid').value = r.ssid; Array.prototype.forEach.call(box.children, function(c){ c.className = ''; }); b.className = 'on'; $('wfPass').focus(); };
+      box.appendChild(b);
+    });
+  }).catch(function(e){ box.innerHTML = '<span class="muted">Ricerca non riuscita: ' + esc(e.message) + '</span>'; });
+}
+function openWifi(){
+  WF.esp = true; WF.now = false;
+  $('wfSsid').value = ''; $('wfPass').value = ''; $('wfPass').type = 'password'; $('wfShow').textContent = 'Mostra';
+  $('wfEspSw').className = 'sw on'; $('wfNowSw').className = 'sw';
+  openModal('mWifi'); scanWifi();
+}
+function saveWifi(){
+  var ssid = $('wfSsid').value.trim(), pw = $('wfPass').value;
+  if(!ssid){ toast('Scrivi o scegli il nome della rete', true); return; }
+  if(pw && (pw.length < 8 || pw.length > 63)){ toast('La password Wi-Fi ha da 8 a 63 caratteri', true); return; }
+  if(WF.esp && !pw){ toast('Per la centralina serve una rete con password', true); return; }
+  var msg = 'L\'Orange Pi salva la rete ' + ssid + '.' + (WF.esp ? ' Anche la centralina la usa e si riavvia (le campane si fermano per qualche secondo).' : '') +
+    (WF.now ? ' Poi l\'Orange Pi passa subito alla nuova rete: se sei collegato da fuori, la pagina potrebbe non rispondere per un minuto.' : ' L\'Orange Pi la userà quando non trova la rete attuale.');
+  confirmBox('Salvare la rete ' + ssid + '?', msg, 'Salva').then(function(ok){
+    if(!ok){ return; }
+    $('wfYes').disabled = true;
+    api('/registro/api/wifi/aggiungi', {method: 'POST', body: {ssid: ssid, password: pw, centralina: WF.esp, collega: WF.now}, timeout: 45000}).then(function(r){
+      closeModal('mWifi');
+      var t = 'Rete salvata sull\'Orange Pi';
+      if(WF.esp) t += r.centralina ? ' e sulla centralina' : ' (centralina NON aggiornata)';
+      toast(t, WF.esp && !r.centralina); buzz();
+      setTimeout(loadWifi, 1500);
+    }).catch(function(e){ toast(e.message || 'Errore', true); }).then(function(){ $('wfYes').disabled = false; });
+  });
+}
+$('wfAddTop').onclick = openWifi;
+$('wfScan').onclick = scanWifi;
+$('wfNo').onclick = function(){ closeModal('mWifi'); };
+$('wfYes').onclick = saveWifi;
+$('wfShow').onclick = function(){ var p = $('wfPass'); p.type = p.type === 'password' ? 'text' : 'password'; this.textContent = p.type === 'password' ? 'Mostra' : 'Nascondi'; };
+$('wfEsp').onclick = function(){ WF.esp = !WF.esp; $('wfEspSw').className = 'sw' + (WF.esp ? ' on' : ''); };
+$('wfNow').onclick = function(){ WF.now = !WF.now; $('wfNowSw').className = 'sw' + (WF.now ? ' on' : ''); };
+
 /* ---------------- installazione come app ---------------- */
 var installEvt = null;
 var standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -939,7 +1033,7 @@ function refreshTab(){
   if(t === 'melodie') p.push(loadMelodies());
   if(t === 'orari') p.push(loadSchedules());
   if(t === 'registro'){ p.push(loadRiepilogo(), loadRegistro(false).then(markSeen)); }
-  if(t === 'sistema'){ renderSysEsp(); p.push(pollStatus(), loadPi(), loadLogSources()); if(!S._logLoaded){ S._logLoaded = true; p.push(loadLog()); } }
+  if(t === 'sistema'){ renderSysEsp(); p.push(pollStatus(), loadPi(), loadWifi(), loadLogSources()); if(!S._logLoaded){ S._logLoaded = true; p.push(loadLog()); } }
   return Promise.all(p);
 }
 Array.prototype.forEach.call(document.querySelectorAll('.rail .tab'), function(b){ b.onclick = function(){ buzz(6); showTab(b.getAttribute('data-tab')); }; });
